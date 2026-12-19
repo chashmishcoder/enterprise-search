@@ -47,6 +47,27 @@ def _cost(usage: dict, prices: dict) -> float:
             + usage.get("output_tokens", 0) * prices.get("output_per_mtok", 0)) / 1e6
 
 
+def split_questions(qs: list, split: str = "all") -> list:
+    """Deterministic ~50/50 dev/test split, stratified by question_type so every type (including
+    info_not_found) lands in both halves. Within a type, questions are ordered by a hash of their
+    id and alternate dev, test, dev, ... Tune on dev, report on test."""
+    if split == "all":
+        return qs
+    if split not in ("dev", "test"):
+        raise ValueError(f"unknown split {split!r}: use all, dev or test")
+    import hashlib
+
+    by_type: dict[str, list] = defaultdict(list)
+    for q in qs:
+        by_type[q.question_type].append(q)
+    keep = set()
+    for t, group in by_type.items():
+        group = sorted(group, key=lambda q: hashlib.sha1(str(q.question_id).encode()).hexdigest())
+        offset = 0 if split == "dev" else 1
+        keep.update(id(q) for q in group[offset::2])
+    return [q for q in qs if id(q) in keep]
+
+
 def evaluate_question(pipe: Pipeline, q, judge=None, generate=True) -> dict:
     res = pipe.run(q.question, generate=generate)
     doc_ids = [h.chunk.doc_id for h in res.retrieved]
@@ -153,8 +174,10 @@ def _embedder_label(cfg: dict) -> str:
 
 
 def run(config_path: str, questions: str | None = None, limit: int | None = None, judge: bool = False,
-        no_generate: bool = False) -> dict:
+        no_generate: bool = False, split: str = "all") -> dict:
     cfg = load_config(config_path)
+    if split != "all":
+        cfg["name"] = f"{cfg['name']}@{split}"
     pipe = Pipeline(cfg, with_generator=not no_generate)  # retrieval-only runs need no LLM SDK
     ev = cfg.get("eval", {})
     qs = load_questions(
@@ -162,6 +185,7 @@ def run(config_path: str, questions: str | None = None, limit: int | None = None
         corpus_doc_ids=set(pipe.docs) if ev.get("only_indexed_gold", True) else None,
         limit=limit or ev.get("limit"),
     )
+    qs = split_questions(qs, split)
     judge_obj = None
     if judge:
         from evals.judge import LLMJudge
@@ -182,7 +206,7 @@ def run(config_path: str, questions: str | None = None, limit: int | None = None
             if (i + 1) % 25 == 0:
                 print(f"  {i + 1}/{len(qs)}")
     summary = summarize(rows, cfg, cfg.get("generation", {}).get("prices", {}))
-    summary.update(run_id=run_id, config=cfg, build=pipe.build_stats, git=_git_sha(),
+    summary.update(split=split, run_id=run_id, config=cfg, build=pipe.build_stats, git=_git_sha(),
                    wall_s=round(time.perf_counter() - t0, 1), judged=judge)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
     gen = cfg.get("generation") or {}
@@ -206,9 +230,11 @@ def main() -> None:
     ap.add_argument("--questions")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--judge", action="store_true", help="LLM-judge correctness/completeness/faithfulness")
+    ap.add_argument("--split", default="all", choices=["all", "dev", "test"],
+                    help="dev/test halves (stratified by question type) for tuning without overfitting")
     ap.add_argument("--no-generate", action="store_true", help="retrieval metrics only (fast, free)")
     a = ap.parse_args()
-    run(a.config, a.questions, a.limit, a.judge, a.no_generate)
+    run(a.config, a.questions, a.limit, a.judge, a.no_generate, a.split)
 
 
 if __name__ == "__main__":

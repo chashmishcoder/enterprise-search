@@ -144,3 +144,59 @@ give the reranker better material, and latency barely moves (P95 1,049 vs 971 ms
 recall@5 0.759, recall@10 0.823, MRR 0.710. Use `kind: st` (full precision) rather than fastembed
 when a GPU is available. Next, try a stronger embedder (bge-base / e5-base / Voyage) rather than more
 chunking, and tune the RRF weights since dense is the weaker list.
+
+## 18–23: Stronger embedder (bge-base) and hybrid weight sweep
+
+**Question 1:** Does a 3x larger embedder (`BAAI/bge-base-en-v1.5`, 768-d) close the dense gap?
+**Configs:** `18_dense_bgebase_256`, `19_hybrid_bgebase_256`, `20_hybrid_bgebase_256_rerank_gpu`
+against the bge-small runs 15/16/17. Same 256-word structure chunks (198,616), GPU, full precision.
+Embedding the corpus with bge-base took **32.7 min** on the RTX 5060, against 11.7 min for bge-small.
+
+| run | recall@1 / @5 / @10 / @20 | MRR | nDCG@10 | P50 / P95 / P99 ms |
+|---|---|---|---|---|
+| 15 dense bge-small | 0.370 / 0.587 / 0.665 / 0.696 | 0.531 | 0.539 | 26 / 36 / 43 |
+| 18 dense bge-base | 0.444 / 0.620 / 0.671 / 0.711 | 0.592 | 0.582 | 40 / 48 / 54 |
+| 16 hybrid bge-small | 0.513 / 0.700 / 0.779 / 0.812 | 0.676 | 0.678 | 212 / 333 / 391 |
+| 19 hybrid bge-base | 0.529 / 0.700 / 0.770 / 0.806 | 0.678 | 0.679 | 233 / 375 / 430 |
+| 17 hybrid + rerank bge-small | **0.548** / 0.759 / **0.823** / 0.848 | **0.710** | **0.717** | 875 / 1,049 / 1,138 |
+| 20 hybrid + rerank bge-base | 0.532 / 0.757 / 0.815 / 0.848 | 0.692 | 0.701 | 895 / 1,059 / 1,129 |
+
+recall@10 by question type (bge-small → bge-base):
+
+| type (n) | dense | hybrid | hybrid + rerank |
+|---|---|---|---|
+| basic (61) | 0.72 → 0.75 | 0.84 → 0.84 | 0.93 → 0.93 |
+| semantic (51) | 0.37 → 0.35 | 0.55 → 0.51 | 0.59 → 0.57 |
+| constrained (27) | 0.91 → 0.91 | 0.94 → 0.94 | 0.96 → 0.96 |
+| intra-document (16) | 0.94 → 0.88 | 1.00 → 0.94 | 1.00 → 1.00 |
+| completeness (12) | 0.33 → 0.33 | 0.49 → 0.49 | 0.51 → 0.49 |
+| project (10) | 0.60 → 0.72 | 0.77 → 0.90 | 0.85 → 0.82 |
+
+**Result:** bge-base ranks better at the very top (dense recall@1 +7.4, MRR +6.1 points), but it
+finds almost no new documents (recall@10 +0.6), and semantic questions do not improve (0.37 → 0.35).
+In hybrid and after reranking the difference is within noise (≤1 point either way). The missing
+semantic documents are not a model-size problem within the BGE family: the dense models miss the
+same documents.
+
+**Question 2:** Does weighting BM25 above dense in RRF help, given dense is the weaker list?
+To avoid tuning on the test questions, the harness now has `--split dev|test`: a deterministic
+~50/50 split stratified by question type (dev 109, test 105 questions, `info_not_found` in both).
+Weights `[bm25, dense]` were swept on dev with bge-base (the better dense model), and the best
+was then checked on test.
+
+| weights (BM25:dense) | dev recall@10 | dev MRR | test recall@10 | test MRR |
+|---|---|---|---|---|
+| 1:1 (19) | 0.768 | 0.670 | **0.773** | **0.686** |
+| 1.5:1 (21) | 0.772 | 0.669 | | |
+| 2:1 (22) | 0.772 | 0.679 | | |
+| 3:1 (23) | **0.793** | **0.687** | 0.770 | 0.682 |
+
+**Result:** 3:1 was best on dev (+2.5 points recall@10), but on test it scores 0.770 against 0.773
+for 1:1. The dev gain was noise, so the weights stay at 1:1 and the reranker was not re-run on top.
+That is exactly the overfitting the split exists to catch.
+
+**Decision:** keep **17** (bge-small, 256-word chunks, hybrid 1:1, bge-reranker-base on GPU) as
+the best retrieval pipeline: recall@10 0.823, MRR 0.710. bge-base is not worth 3x the
+embedding time and 1.5x the query latency for retrieval here. To lift semantic and completeness
+questions, try a different model family (e5 / nomic / Voyage) or query rewriting, rather than a
+bigger BGE or new fusion weights. Retrieval is now good enough to start answer-generation evals.

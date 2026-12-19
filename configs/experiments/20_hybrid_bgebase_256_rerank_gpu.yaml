@@ -1,0 +1,5 @@
+extends: ../base.yaml
+chunking: {strategy: structure, size: 256, overlap: 0}
+embeddings: {kind: st, model: BAAI/bge-base-en-v1.5, query_prefix: "Represent this sentence for searching relevant passages: ", doc_prefix: "", batch_size: 64}
+retrieval: {mode: hybrid}
+rerank: {enabled: true, kind: st, model: BAAI/bge-reranker-base, candidates: 50}
