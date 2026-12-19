@@ -60,7 +60,8 @@ questions (0.29 vs 0.49). Likely cause is truncation: chunks are 512 *whitespace
 bge-small reads at most 512 *subword* tokens. On a 3,000-chunk sample, 67% of Slack chunks and 58%
 of Jira chunks are longer than 512 subwords (Slack median 731), so the end of most chunks is never
 embedded. **Next:** rerun dense with 256-token chunks (`10_chunk_fixed256`) or a long-context
-embedder before drawing conclusions about dense retrieval itself.
+embedder before drawing conclusions about dense retrieval itself. *(Update: 13–17 show truncation
+was not the main cause; see below.)*
 
 ## 05: Hybrid (BM25 + bge-small, RRF k=60)
 
@@ -92,3 +93,54 @@ usable on a GPU, or with fewer and shorter candidates.
 
 **Decision so far:** keep hybrid + rerank as the best pipeline. Fix chunk length vs embedder
 context before tuning anything else, since truncated dense vectors are dragging hybrid down.
+
+## 13–17: 256-word chunks (does fixing truncation help dense?)
+
+**Question:** Does halving chunk size (structure-aware, 512 → 256 words) fix dense retrieval, which
+looked weak because 512-word chunks overflow bge-small's 512-subword window?
+**Configs:** `13_dense_bge_gpu_512` (control), `14_bm25_256`, `15_dense_bge_256`,
+`16_hybrid_bge_256`, `17_hybrid_bge_256_rerank_gpu`. Embeddings run through sentence-transformers
+(`kind: st`) on the RTX 5060 GPU, with the BGE query instruction prefix.
+
+At 256 words, the share of chunks over 512 bge subwords drops to 17% for Slack, 7% for Jira and 7%
+for Confluence (from 67% / 58% / 11% at 512). The corpus grows from 138,623 to 198,616 chunks.
+GPU embedding takes 7.9 min at 512 and 11.7 min at 256, against 81 min on the CPU with fastembed.
+
+| run | chunks | recall@1 / @5 / @10 / @20 | MRR | nDCG@10 | P50 / P95 / P99 ms |
+|---|---|---|---|---|---|
+| 01 BM25 @512 | 138,623 | 0.531 / 0.734 / 0.766 / 0.809 | 0.689 | 0.688 | 156 / 269 / 348 |
+| 14 BM25 @256 | 198,616 | 0.526 / 0.719 / 0.781 / 0.825 | 0.683 | 0.689 | 174 / 298 / 365 |
+| 02 dense @512 (fastembed, CPU) | 138,623 | 0.341 / 0.552 / 0.633 / 0.658 | 0.494 | 0.504 | 18 / 23 / 25 |
+| 13 dense @512 (st, GPU) | 138,623 | 0.348 / 0.590 / 0.665 / 0.691 | 0.521 | 0.530 | 26 / 34 / 36 |
+| 15 dense @256 (st, GPU) | 198,616 | 0.370 / 0.587 / 0.665 / 0.696 | 0.531 | 0.539 | 26 / 36 / 43 |
+| 05 hybrid @512 | 138,623 | 0.504 / 0.690 / 0.766 / 0.802 | 0.667 | 0.665 | 171 / 287 / 342 |
+| 16 hybrid @256 | 198,616 | 0.513 / 0.700 / 0.779 / 0.812 | 0.676 | 0.678 | 212 / 333 / 391 |
+| 07 hybrid + rerank @512 (GPU) | 138,623 | 0.536 / 0.728 / 0.792 / 0.825 | 0.697 | 0.694 | 843 / 971 / 1,069 |
+| 17 hybrid + rerank @256 (GPU) | 198,616 | **0.548 / 0.759 / 0.823 / 0.848** | **0.710** | **0.717** | 875 / 1,049 / 1,138 |
+
+recall@10 by question type:
+
+| type (n) | BM25 512 | BM25 256 | dense 512 (13) | dense 256 | hybrid 512 | hybrid 256 | rerank 512 | rerank 256 |
+|---|---|---|---|---|---|---|---|---|
+| basic (61) | 0.84 | 0.85 | 0.70 | 0.72 | 0.82 | 0.84 | 0.84 | **0.93** |
+| semantic (51) | 0.49 | 0.53 | 0.39 | 0.37 | 0.55 | 0.55 | **0.63** | 0.59 |
+| constrained (27) | 0.91 | 0.89 | 0.91 | 0.91 | 0.93 | 0.94 | 0.89 | **0.96** |
+| intra-document (16) | 1.00 | 1.00 | 0.94 | 0.94 | 1.00 | 1.00 | 1.00 | 1.00 |
+| miscellaneous (14) | – | 0.93 | 1.00 | 1.00 | 1.00 | 1.00 | 0.93 | 0.93 |
+| completeness (12) | 0.60 | **0.65** | 0.33 | 0.33 | 0.44 | 0.49 | 0.49 | 0.51 |
+| project (10) | 0.88 | 0.88 | 0.60 | 0.60 | 0.73 | 0.77 | 0.88 | 0.85 |
+
+(– = not recorded in the BM25 write-up.)
+
+**Result:** shorter chunks do **not** fix dense: recall@10 stays at 0.665 and semantic goes
+0.39 → 0.37. Truncation was not the main problem; bge-small itself is simply weaker than BM25 on
+this corpus. The 512-word fastembed run (02) was further handicapped because fastembed loads a
+quantized ONNX copy of bge-small: the full-precision model (13) scores +3 points recall@10 and
++10 points on semantic with identical chunks. 256-word chunks do help everything that ranks with
+BM25: BM25 +1.5, hybrid +1.3 and hybrid + rerank +3.1 points recall@10. More, smaller candidates
+give the reranker better material, and latency barely moves (P95 1,049 vs 971 ms on the GPU).
+
+**Decision:** 256-word structure chunks plus hybrid + rerank (17) is the new best pipeline:
+recall@5 0.759, recall@10 0.823, MRR 0.710. Use `kind: st` (full precision) rather than fastembed
+when a GPU is available. Next, try a stronger embedder (bge-base / e5-base / Voyage) rather than more
+chunking, and tune the RRF weights since dense is the weaker list.

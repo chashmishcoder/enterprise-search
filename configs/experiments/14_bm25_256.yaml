@@ -1,0 +1,3 @@
+extends: ../base.yaml
+chunking: {strategy: structure, size: 256, overlap: 0}
+retrieval: {mode: bm25}

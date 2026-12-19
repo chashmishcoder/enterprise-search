@@ -34,3 +34,6 @@ def test_cache_hit_and_invalidation(tmp_path):
     cfg["chunking"]["size"] = 256  # changed chunking -> new key
     embed_chunks(_chunks(["x", "y"]), emb, cfg, stats)
     assert emb.calls == 3
+    cfg["embeddings"]["kind"] = "st"  # same model through another backend -> new key
+    embed_chunks(_chunks(["x", "y"]), emb, cfg, stats)
+    assert emb.calls == 4

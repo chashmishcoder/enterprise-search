@@ -15,7 +15,7 @@ from entsearch.schema import Chunk
 
 
 def _cache_path(chunks: list[Chunk], cfg: dict, emb_name: str) -> Path:
-    """Key: embedder, chunking strategy/size/overlap, corpus path, chunk count, plus a hash of the
+    """Key: embedder kind/model/doc prefix, chunking strategy/size/overlap, corpus path, chunk count, plus a hash of the
     chunk ids and texts so an edited corpus or chunker never reuses stale vectors."""
     ch = cfg.get("chunking", {})
     h = hashlib.sha1()
@@ -23,7 +23,9 @@ def _cache_path(chunks: list[Chunk], cfg: dict, emb_name: str) -> Path:
         h.update(c.chunk_id.encode())
         h.update(c.render().encode())
     corpus = Path(cfg.get("data", {}).get("corpus", "corpus")).stem
-    parts = [emb_name, ch.get("strategy"), ch.get("size"), ch.get("overlap", 0), corpus, len(chunks), h.hexdigest()[:12]]
+    ec = cfg.get("embeddings", {})
+    prefix = hashlib.sha1(str(ec.get("doc_prefix", "")).encode()).hexdigest()[:6]
+    parts = [ec.get("kind", "hash"), emb_name, prefix, ch.get("strategy"), ch.get("size"), ch.get("overlap", 0), corpus, len(chunks), h.hexdigest()[:12]]
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", "__".join(str(p) for p in parts))
     return Path(cfg.get("vector_cache", {}).get("dir", "indexes/vectors")) / f"{name}.npy"
 
