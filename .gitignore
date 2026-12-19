@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 .env
 data/raw/
+!data/eval/
 data/processed/
 indexes/
 results/runs/
