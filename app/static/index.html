@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>Enterprise Search</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  body{font:16px/1.5 system-ui,sans-serif;max-width:820px;margin:40px auto;padding:0 16px;color:#1a1a1a}
+  form{display:flex;gap:8px} input{flex:1;padding:10px 12px;font-size:16px;border:1px solid #ccc;border-radius:8px}
+  button{padding:10px 16px;border:0;border-radius:8px;background:#1a1a1a;color:#fff;cursor:pointer}
+  .answer{margin:24px 0;padding:16px;background:#f6f6f4;border-radius:8px;white-space:pre-wrap}
+  .cite{border-left:3px solid #999;padding:4px 12px;margin:8px 0;font-size:14px}
+  .meta{color:#666;font-size:13px}
+</style>
+</head>
+<body>
+<h1>Enterprise Search</h1>
+<form id="f"><input id="q" placeholder="What's our parental leave policy?" autofocus><button>Ask</button></form>
+<div id="out"></div>
+<script>
+const out = document.getElementById('out');
+function el(tag, cls, text){const e=document.createElement(tag); if(cls) e.className=cls; if(text!=null) e.textContent=text; return e;}
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const query = document.getElementById('q').value.trim(); if(!query) return;
+  out.replaceChildren(el('p','meta','Searching…'));
+  const r = await fetch('/search', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({query})});
+  const d = await r.json();
+  out.replaceChildren(el('div','answer', d.answer ?? '(no generator configured)'));
+  if (d.citations.length) out.append(el('h3', null, 'Sources'));
+  for (const c of d.citations) {
+    const box = el('div','cite');
+    box.append(el('div', null, `${c.title} (${c.source_type})`), el('div','meta', c.chunk_id), el('div', null, c.snippet));
+    out.append(box);
+  }
+  out.append(el('p','meta', `retrieval ${d.timings_ms.retrieval.toFixed(0)} ms · total ${d.timings_ms.total.toFixed(0)} ms`));
+});
+</script>
+</body>
+</html>

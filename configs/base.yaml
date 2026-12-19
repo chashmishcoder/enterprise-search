@@ -1,0 +1,46 @@
+# Base config. Experiments `extends: ../base.yaml` and override only what they test.
+data:
+  corpus: data/raw/erb           # unzipped/zipped EnterpriseRAG-Bench slices (scripts/download_data.py)
+  source_types: [slack, confluence, jira]   # start with 2-3 sources, add more later
+  max_docs: null
+
+chunking:
+  strategy: structure            # fixed | recursive | structure
+  size: 512                      # whitespace tokens
+  overlap: 0
+
+embeddings:
+  kind: st
+  model: BAAI/bge-small-en-v1.5
+  query_prefix: "Represent this sentence for searching relevant passages: "
+  doc_prefix: ""
+
+vector_store:
+  kind: memory                   # memory (exact, numpy) | qdrant (HNSW + payload filters)
+  url: null                      # e.g. http://localhost:6333; null = in-process Qdrant
+
+retrieval:
+  mode: hybrid                   # bm25 | dense | hybrid
+  k: 20
+  rrf_k: 60
+  fanout: 50
+  weights: [1.0, 1.0]
+
+rerank:
+  enabled: false
+  model: BAAI/bge-reranker-base
+  candidates: 50
+
+generation:
+  kind: claude                   # claude | extractive (no-LLM baseline)
+  model: claude-opus-5-5
+  effort: low
+  context_k: 5                   # chunks passed to the generator
+  prices: {input_per_mtok: 4.0, output_per_mtok: 20.0}   # for cost/query; check current pricing
+
+eval:
+  questions: data/eval/eval_set.jsonl   # built by scripts/build_eval_set.py
+  only_indexed_gold: true        # drop questions whose gold docs aren't in the indexed sources
+  judge:
+    model: claude-opus-5-5
+    effort: low

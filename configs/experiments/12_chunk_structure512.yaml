@@ -1,0 +1,2 @@
+extends: ../base.yaml
+chunking: {strategy: structure, size: 512}

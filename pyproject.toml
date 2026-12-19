@@ -1,0 +1,38 @@
+[project]
+name = "entsearch"
+version = "0.1.0"
+description = "Enterprise search with citations over Slack, Jira, Confluence and more, with an eval harness."
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.26",
+  "pyyaml>=6.0",
+  "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+# Real embedding models and rerankers (BGE / E5 / cross-encoders)
+ml = ["sentence-transformers>=3.0", "torch"]
+# LLM generation and LLM-as-judge metrics
+llm = ["anthropic>=2.20"]
+# API model embeddings (pick one; Voyage is Anthropic's recommended embeddings partner)
+voyage = ["voyageai>=0.3"]
+# Vector store backends
+qdrant = ["qdrant-client>=1.10"]
+# Serving
+api = ["fastapi>=0.115", "uvicorn[standard]>=0.30"]
+dev = ["pytest>=8", "ruff>=0.6"]
+all = ["entsearch[ml,llm,voyage,qdrant,api,dev]"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+
+[tool.ruff]
+line-length = 100

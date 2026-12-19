@@ -1,0 +1,4 @@
+# API embedding model, to compare against open models on quality / cost / latency
+extends: ../base.yaml
+retrieval: {mode: dense}
+embeddings: {kind: voyage, model: voyage-3.5}

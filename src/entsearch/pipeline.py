@@ -1,0 +1,49 @@
+"""End-to-end RAG pipeline with per-stage timings (used by both the API and the eval harness)."""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+from entsearch.chunking import chunk_corpus
+from entsearch.generation import build_generator
+from entsearch.ingest import load_corpus
+from entsearch.retrieval import build_retriever
+from entsearch.schema import Answer, ScoredChunk
+
+
+@dataclass
+class Result:
+    answer: Answer | None
+    retrieved: list[ScoredChunk]
+    timings_ms: dict[str, float] = field(default_factory=dict)
+    usage: dict = field(default_factory=dict)
+
+
+class Pipeline:
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        t = time.perf_counter()
+        docs = load_corpus(cfg["data"]["corpus"], cfg["data"].get("source_types"), cfg["data"].get("max_docs"))
+        self.docs = {d.doc_id: d for d in docs}
+        ch = cfg.get("chunking", {})
+        self.chunks = chunk_corpus(docs, ch.get("strategy", "structure"), size=ch.get("size", 512), overlap=ch.get("overlap", 0))
+        self.retriever, self.build_stats = build_retriever(self.chunks, cfg)
+        self.build_stats.update(n_docs=len(docs), build_s=round(time.perf_counter() - t, 2))
+        self.generator = build_generator(cfg.get("generation", {})) if cfg.get("generation") else None
+        self.k = cfg["retrieval"].get("k", 10)
+        self.context_k = cfg.get("generation", {}).get("context_k", 5)
+
+    def retrieve(self, query: str, k: int | None = None, filters: dict | None = None) -> tuple[list[ScoredChunk], float]:
+        t = time.perf_counter()
+        hits = self.retriever.search(query, k or self.k, filters)
+        return hits, (time.perf_counter() - t) * 1000
+
+    def run(self, query: str, filters: dict | None = None, generate: bool = True) -> Result:
+        hits, t_ret = self.retrieve(query, filters=filters)
+        res = Result(answer=None, retrieved=hits, timings_ms={"retrieval": t_ret})
+        if generate and self.generator:
+            t = time.perf_counter()
+            res.answer, res.usage = self.generator.answer(query, hits[: self.context_k])
+            res.timings_ms["generation"] = (time.perf_counter() - t) * 1000
+        res.timings_ms["total"] = sum(res.timings_ms.values())
+        return res
