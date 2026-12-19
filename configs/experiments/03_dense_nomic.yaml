@@ -1,0 +1,3 @@
+extends: ../base.yaml
+retrieval: {mode: dense}
+embeddings: {kind: fastembed, model: nomic-ai/nomic-embed-text-v1.5}

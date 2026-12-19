@@ -1,6 +1,6 @@
 # Base config. Experiments `extends: ../base.yaml` and override only what they test.
 data:
-  corpus: data/raw/erb           # unzipped/zipped EnterpriseRAG-Bench slices (scripts/download_data.py)
+  corpus: data/processed/corpus.jsonl   # built by scripts/build_corpus.py from data/raw/erb
   source_types: [slack, confluence, jira]   # start with 2-3 sources, add more later
   max_docs: null
 
@@ -10,10 +10,9 @@ chunking:
   overlap: 0
 
 embeddings:
-  kind: st
+  kind: fastembed                # fastembed (ONNX, CPU-friendly) | st (sentence-transformers, GPU) | voyage | hash
   model: BAAI/bge-small-en-v1.5
-  query_prefix: "Represent this sentence for searching relevant passages: "
-  doc_prefix: ""
+  batch_size: 64
 
 vector_store:
   kind: memory                   # memory (exact, numpy) | qdrant (HNSW + payload filters)
@@ -28,6 +27,7 @@ retrieval:
 
 rerank:
   enabled: false
+  kind: fastembed                # fastembed | st
   model: BAAI/bge-reranker-base
   candidates: 50
 

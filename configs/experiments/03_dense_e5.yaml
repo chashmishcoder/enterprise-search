@@ -1,6 +1,0 @@
-extends: ../base.yaml
-retrieval: {mode: dense}
-embeddings:
-  model: intfloat/e5-base-v2
-  query_prefix: "query: "
-  doc_prefix: "passage: "

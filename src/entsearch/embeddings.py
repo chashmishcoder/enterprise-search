@@ -1,6 +1,7 @@
 """Embedding models behind one interface so the harness can swap them.
 
 - hash:   deterministic hashed bag-of-words. No downloads, for tests and smoke runs only.
+- fastembed: ONNX versions of BGE/E5 etc. (pip install fastembed), fast on CPU
 - st:     any sentence-transformers model, e.g. BAAI/bge-small-en-v1.5, intfloat/e5-base-v2
 - voyage: API embeddings (voyage-3.5 etc.), to compare quality vs cost vs latency
 """
@@ -64,6 +65,24 @@ class SentenceTransformerEmbedder:
         return self.model.encode(self.qp + text, normalize_embeddings=True)
 
 
+class FastEmbedEmbedder:
+    """ONNX runtime models via fastembed: no torch, quick to install, good on CPU.
+    query_embed/passage_embed add the model's instruction prefixes (e.g. for BGE/E5)."""
+
+    def __init__(self, model: str = "BAAI/bge-small-en-v1.5", batch_size: int = 64, threads: int | None = None):
+        from fastembed import TextEmbedding
+
+        self.model = TextEmbedding(model, threads=threads)
+        self.name, self.bs = model, batch_size
+        self.dim = len(next(iter(self.model.query_embed(["probe"]))))
+
+    def embed_documents(self, texts: list[str]) -> np.ndarray:
+        return _l2(np.asarray(list(self.model.passage_embed(texts, batch_size=self.bs)), dtype=np.float32))
+
+    def embed_query(self, text: str) -> np.ndarray:
+        return _l2(np.asarray(next(iter(self.model.query_embed([text]))), dtype=np.float32))
+
+
 class VoyageEmbedder:
     def __init__(self, model: str = "voyage-3.5", batch_size: int = 128):
         import voyageai
@@ -94,6 +113,8 @@ def build_embedder(cfg: dict) -> Embedder:
         return SentenceTransformerEmbedder(
             cfg["model"], cfg.get("query_prefix", ""), cfg.get("doc_prefix", ""), cfg.get("batch_size", 64)
         )
+    if kind == "fastembed":
+        return FastEmbedEmbedder(cfg.get("model", "BAAI/bge-small-en-v1.5"), cfg.get("batch_size", 64), cfg.get("threads"))
     if kind == "voyage":
         return VoyageEmbedder(cfg.get("model", "voyage-3.5"))
     raise ValueError(f"unknown embedder kind: {kind}")

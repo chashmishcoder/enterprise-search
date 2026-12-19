@@ -38,7 +38,8 @@ def build_retriever(chunks: list[Chunk], cfg: dict) -> tuple[object, dict]:
         raise ValueError(f"unknown retrieval mode {mode}")
     rr = cfg.get("rerank") or {}
     if rr.get("enabled"):
-        from entsearch.retrieval.rerank import CrossEncoderReranker
+        from entsearch.retrieval.rerank import CrossEncoderReranker, FastEmbedReranker
 
-        r = CrossEncoderReranker(r, rr.get("model", "BAAI/bge-reranker-base"), rr.get("candidates", 50))
+        cls = FastEmbedReranker if rr.get("kind", "fastembed") == "fastembed" else CrossEncoderReranker
+        r = cls(r, rr.get("model", "BAAI/bge-reranker-base"), rr.get("candidates", 50))
     return r, stats

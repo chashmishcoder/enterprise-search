@@ -10,8 +10,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Real embedding models and rerankers (BGE / E5 / cross-encoders)
-ml = ["sentence-transformers>=3.0", "torch"]
+# Real embedding models and rerankers (BGE / E5 / cross-encoders). fastembed = ONNX, CPU-friendly.
+ml = ["fastembed>=0.10"]
+ml-gpu = ["sentence-transformers>=3.0", "torch"]
 # LLM generation and LLM-as-judge metrics
 llm = ["anthropic>=2.20"]
 # API model embeddings (pick one; Voyage is Anthropic's recommended embeddings partner)

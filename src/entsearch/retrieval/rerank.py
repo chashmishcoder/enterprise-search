@@ -19,3 +19,20 @@ class CrossEncoderReranker:
         scores = self.model.predict([(query, c.chunk.render()) for c in cands])
         ranked = sorted(zip(cands, scores), key=lambda x: -x[1])[:k]
         return [ScoredChunk(c.chunk, float(s), "rerank") for c, s in ranked]
+
+
+class FastEmbedReranker(CrossEncoderReranker):
+    """Same idea with fastembed's ONNX cross-encoders (no torch)."""
+
+    def __init__(self, base, model: str = "BAAI/bge-reranker-base", candidates: int = 50):
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+        self.base, self.model, self.candidates = base, TextCrossEncoder(model), candidates
+
+    def search(self, query: str, k: int = 10, filters: dict | None = None) -> list[ScoredChunk]:
+        cands = self.base.search(query, self.candidates, filters)
+        if not cands:
+            return []
+        scores = list(self.model.rerank(query, [c.chunk.render() for c in cands]))
+        ranked = sorted(zip(cands, scores), key=lambda x: -x[1])[:k]
+        return [ScoredChunk(c.chunk, float(s), "rerank") for c, s in ranked]

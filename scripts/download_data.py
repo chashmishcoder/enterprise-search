@@ -1,55 +1,37 @@
-"""Download EnterpriseRAG-Bench questions and per-source document slices.
+"""Download EnterpriseRAG-Bench. The corpus lives in the repo itself under
+generated_data/sources/<source>/ (~3.8 GB for all 9 sources), so we sparse-clone only the
+sources you ask for.
 
-    python scripts/download_data.py --sources slack confluence jira --max-slices 2
+    python scripts/download_data.py --sources slack confluence jira
 
-Data: https://github.com/onyx-dot-app/EnterpriseRAG-Bench (release assets). Slices hold up to
-5,000 docs each; start with 1-2 slices per source and grow once the pipeline works.
+Needs git. Data: https://github.com/onyx-dot-app/EnterpriseRAG-Bench
 """
 import argparse
-import json
-import re
-import urllib.request
+import subprocess
 from pathlib import Path
 
-REPO = "onyx-dot-app/EnterpriseRAG-Bench"
-RAW = f"https://raw.githubusercontent.com/{REPO}/main"
+REPO = "https://github.com/onyx-dot-app/EnterpriseRAG-Bench"
 
 
-def fetch(url: str, dest: Path) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
-        print(f"skip {dest} (exists)")
-        return
-    print(f"get  {url}")
-    urllib.request.urlretrieve(url, dest)
+def git(*args: str, cwd: Path | None = None) -> None:
+    print("+ git", " ".join(args))
+    subprocess.run(["git", *args], cwd=cwd, check=True)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="data/raw/erb")
     ap.add_argument("--sources", nargs="+", default=["slack", "confluence", "jira"])
-    ap.add_argument("--max-slices", type=int, default=1, help="per source; 0 = all")
-    ap.add_argument("--all", action="store_true", help="download all_documents.zip instead")
     a = ap.parse_args()
     out = Path(a.out)
-    fetch(f"{RAW}/questions.jsonl", out / "questions.jsonl")
-
-    with urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/releases/latest") as r:
-        assets = {x["name"]: x["browser_download_url"] for x in json.load(r)["assets"]}
-    if "extra_questions.jsonl" in assets:
-        fetch(assets["extra_questions.jsonl"], out / "extra_questions.jsonl")
-    if a.all:
-        fetch(assets["all_documents.zip"], out / "all_documents.zip")
-        return
-    for src in a.sources:
-        slices = sorted(
-            (n for n in assets if re.fullmatch(rf"{src}_slice_\d+\.zip", n)),
-            key=lambda n: int(re.search(r"(\d+)\.zip$", n).group(1)),
-        )
-        if not slices:
-            print(f"no slices found for source '{src}'. Available: {sorted({n.split('_slice_')[0] for n in assets if '_slice_' in n})}")
-        for n in slices[: a.max_slices or None]:
-            fetch(assets[n], out / n)
+    if not (out / ".git").exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        git("clone", "--depth", "1", "--filter=blob:none", "--sparse", REPO, str(out))
+    paths = ["questions.jsonl", "extra_questions.jsonl"] + [f"generated_data/sources/{s}" for s in a.sources]
+    git("sparse-checkout", "set", "--no-cone", *paths, cwd=out)
+    for s in a.sources:
+        n = sum(1 for _ in (out / "generated_data/sources" / s).rglob("*.json"))
+        print(f"{s}: {n} documents")
 
 
 if __name__ == "__main__":
