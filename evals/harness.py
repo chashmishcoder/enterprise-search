@@ -155,7 +155,7 @@ def _embedder_label(cfg: dict) -> str:
 def run(config_path: str, questions: str | None = None, limit: int | None = None, judge: bool = False,
         no_generate: bool = False) -> dict:
     cfg = load_config(config_path)
-    pipe = Pipeline(cfg)
+    pipe = Pipeline(cfg, with_generator=not no_generate)  # retrieval-only runs need no LLM SDK
     ev = cfg.get("eval", {})
     qs = load_questions(
         questions or ev["questions"], cfg["data"].get("source_types"), ev.get("question_types"),

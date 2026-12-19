@@ -44,13 +44,27 @@ class HashEmbedder:
         return _l2(self._one(text))
 
 
+def torch_device() -> str:
+    """cuda when a GPU is usable, else cpu. Override with ENTSEARCH_DEVICE=cpu|cuda."""
+    import os
+
+    if os.environ.get("ENTSEARCH_DEVICE"):
+        return os.environ["ENTSEARCH_DEVICE"]
+    try:
+        import torch
+
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        return "cpu"
+
+
 class SentenceTransformerEmbedder:
     """BGE/E5 need instruction prefixes; set them in config (see configs/)."""
 
     def __init__(self, model: str, query_prefix: str = "", doc_prefix: str = "", batch_size: int = 64):
         from sentence_transformers import SentenceTransformer
 
-        self.model = SentenceTransformer(model)
+        self.model = SentenceTransformer(model, device=torch_device())
         self.name = model
         self.dim = self.model.get_sentence_embedding_dimension()
         self.qp, self.dp, self.bs = query_prefix, doc_prefix, batch_size

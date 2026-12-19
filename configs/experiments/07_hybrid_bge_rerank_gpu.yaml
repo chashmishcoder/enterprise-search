@@ -1,0 +1,5 @@
+# Same as 06 but the cross-encoder runs through sentence-transformers (torch), on CUDA when
+# available (pip install -e ".[ml-gpu]" with a CUDA torch build). Compares CPU vs GPU rerank latency.
+extends: ../base.yaml
+retrieval: {mode: hybrid}
+rerank: {enabled: true, kind: st, model: BAAI/bge-reranker-base, candidates: 50}

@@ -10,7 +10,9 @@ class CrossEncoderReranker:
     def __init__(self, base, model: str = "BAAI/bge-reranker-base", candidates: int = 50):
         from sentence_transformers import CrossEncoder
 
-        self.base, self.model, self.candidates = base, CrossEncoder(model), candidates
+        from entsearch.embeddings import torch_device
+
+        self.base, self.model, self.candidates = base, CrossEncoder(model, device=torch_device()), candidates
 
     def search(self, query: str, k: int = 10, filters: dict | None = None) -> list[ScoredChunk]:
         cands = self.base.search(query, self.candidates, filters)

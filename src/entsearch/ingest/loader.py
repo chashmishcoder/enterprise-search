@@ -65,9 +65,12 @@ def _date_of(record: dict[str, Any]) -> str | None:
         return None
     s = str(d)
     if s.isdigit() and len(s) >= 9:  # unix seconds (Slack thread_ts)
-        from datetime import datetime, timezone
+        from datetime import datetime, timedelta, timezone
 
-        return datetime.fromtimestamp(int(s), tz=timezone.utc).strftime("%Y-%m-%d")
+        # epoch + timedelta instead of fromtimestamp: same result, but Windows' fromtimestamp
+        # rejects timestamps past year 3000 (OSError 22), which some ERB records have.
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        return (epoch + timedelta(seconds=int(s))).strftime("%Y-%m-%d")
     return s[:10]
 
 

@@ -1,12 +1,51 @@
 from __future__ import annotations
 
+import hashlib
+import re
 import time
+from pathlib import Path
+
+import numpy as np
 
 from entsearch.embeddings import build_embedder
 from entsearch.retrieval.bm25 import BM25Retriever
 from entsearch.retrieval.dense import DenseRetriever, InMemoryVectorStore, QdrantVectorStore
 from entsearch.retrieval.hybrid import HybridRetriever
 from entsearch.schema import Chunk
+
+
+def _cache_path(chunks: list[Chunk], cfg: dict, emb_name: str) -> Path:
+    """Key: embedder, chunking strategy/size/overlap, corpus path, chunk count, plus a hash of the
+    chunk ids and texts so an edited corpus or chunker never reuses stale vectors."""
+    ch = cfg.get("chunking", {})
+    h = hashlib.sha1()
+    for c in chunks:
+        h.update(c.chunk_id.encode())
+        h.update(c.render().encode())
+    corpus = Path(cfg.get("data", {}).get("corpus", "corpus")).stem
+    parts = [emb_name, ch.get("strategy"), ch.get("size"), ch.get("overlap", 0), corpus, len(chunks), h.hexdigest()[:12]]
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", "__".join(str(p) for p in parts))
+    return Path(cfg.get("vector_cache", {}).get("dir", "indexes/vectors")) / f"{name}.npy"
+
+
+def embed_chunks(chunks: list[Chunk], emb, cfg: dict, stats: dict) -> np.ndarray:
+    """Embed chunk texts, reusing vectors saved under indexes/ by an earlier run with the same key.
+    Off for the hash embedder (cheap) or when `vector_cache: {enabled: false}`."""
+    vc = cfg.get("vector_cache", {})
+    use = vc.get("enabled", True) and cfg.get("embeddings", {}).get("kind", "hash") != "hash"
+    path = _cache_path(chunks, cfg, emb.name) if use else None
+    t = time.perf_counter()
+    if path is not None and path.exists():
+        vecs = np.load(path)
+        stats["embed_cache"] = "hit"
+    else:
+        vecs = emb.embed_documents([c.render() for c in chunks])
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            np.save(path, vecs)
+            stats["embed_cache"] = "miss"
+    stats["embed_s"] = round(time.perf_counter() - t, 2)
+    return vecs
 
 
 def build_retriever(chunks: list[Chunk], cfg: dict) -> tuple[object, dict]:
@@ -20,9 +59,7 @@ def build_retriever(chunks: list[Chunk], cfg: dict) -> tuple[object, dict]:
         stats["bm25_index_s"] = round(time.perf_counter() - t, 2)
     if mode in ("dense", "hybrid"):
         emb = build_embedder(cfg.get("embeddings", {}))
-        t = time.perf_counter()
-        vecs = emb.embed_documents([c.render() for c in chunks])
-        stats["embed_s"] = round(time.perf_counter() - t, 2)
+        vecs = embed_chunks(chunks, emb, cfg, stats)
         store_kind = cfg.get("vector_store", {}).get("kind", "memory")
         store = (QdrantVectorStore(chunks, vecs, url=cfg["vector_store"].get("url"))
                  if store_kind == "qdrant" else InMemoryVectorStore(chunks, vecs))

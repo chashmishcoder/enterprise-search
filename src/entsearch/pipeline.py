@@ -20,7 +20,7 @@ class Result:
 
 
 class Pipeline:
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, with_generator: bool = True):
         self.cfg = cfg
         t = time.perf_counter()
         docs = load_corpus(cfg["data"]["corpus"], cfg["data"].get("source_types"), cfg["data"].get("max_docs"))
@@ -29,7 +29,7 @@ class Pipeline:
         self.chunks = chunk_corpus(docs, ch.get("strategy", "structure"), size=ch.get("size", 512), overlap=ch.get("overlap", 0))
         self.retriever, self.build_stats = build_retriever(self.chunks, cfg)
         self.build_stats.update(n_docs=len(docs), build_s=round(time.perf_counter() - t, 2))
-        self.generator = build_generator(cfg.get("generation", {})) if cfg.get("generation") else None
+        self.generator = build_generator(cfg.get("generation", {})) if with_generator and cfg.get("generation") else None
         self.k = cfg["retrieval"].get("k", 10)
         self.context_k = cfg.get("generation", {}).get("context_k", 5)
 
