@@ -68,8 +68,8 @@ def split_questions(qs: list, split: str = "all") -> list:
     return [q for q in qs if id(q) in keep]
 
 
-def evaluate_question(pipe: Pipeline, q, judge=None, generate=True) -> dict:
-    res = pipe.run(q.question, generate=generate)
+def evaluate_question(pipe: Pipeline, q, judge=None, generate=True, retrieved=None) -> dict:
+    res = pipe.run(q.question, generate=generate, retrieved=retrieved)
     doc_ids = [h.chunk.doc_id for h in res.retrieved]
     gold = q.expected_doc_ids
     row: dict = {
@@ -94,16 +94,49 @@ def evaluate_question(pipe: Pipeline, q, judge=None, generate=True) -> dict:
             citation_recall=M.citation_recall(cited_docs, gold) if gold else float("nan"),
             uncited_answer=(not a.refused and n_cited == 0),
         )
+        row["_context"] = format_context(res.retrieved[: pipe.context_k])
         if judge is not None:
-            try:
-                j = judge.correctness(q.question, q.gold_answer, q.answer_facts, a.text)
-                row.update(correct=float(j["correct"]), completeness=j["completeness"], judge_reasoning=j["reasoning"])
-                if not a.refused:
-                    f = judge.faithfulness(a.text, format_context(res.retrieved[: pipe.context_k]))
-                    row["faithfulness"] = f["faithfulness"]
-            except Exception as e:  # keep the run going; count judge failures
-                row["judge_error"] = repr(e)
+            judge_row(row, q, judge)
     return row
+
+
+def judge_row(row: dict, q, judge) -> None:
+    """LLM-judge one answered row in place (correctness/completeness, and faithfulness to the
+    context it was given). Judge failures are recorded, not raised."""
+    if row["refused"]:
+        # Refusals need no judge: right on unanswerable questions, wrong on answerable ones.
+        # (A small local judge was seen grading refusals of answerable questions as correct.)
+        ok = float(not q.answerable)
+        row.update(correct=ok, completeness=ok, judge_reasoning="refusal, scored by rule")
+        return
+    try:
+        j = judge.correctness(q.question, q.gold_answer, q.answer_facts, row["answer"])
+        row.update(correct=float(j["correct"]), completeness=j["completeness"], judge_reasoning=j["reasoning"])
+        f = judge.faithfulness(row["answer"], row["_context"])
+        row["faithfulness"] = f["faithfulness"]
+    except Exception as e:  # keep the run going; count judge failures
+        row["judge_error"] = repr(e)
+
+
+def sample_questions(qs: list, n: int | None) -> list:
+    """Deterministic sample of n questions, stratified by question_type (proportional, at least
+    one per type, hash-ordered within a type), so a small run still covers info_not_found etc."""
+    if not n or n >= len(qs):
+        return qs
+    import hashlib
+
+    by_type: dict[str, list] = defaultdict(list)
+    for q in qs:
+        by_type[q.question_type].append(q)
+    quota = {t: max(1, round(n * len(g) / len(qs))) for t, g in by_type.items()}
+    while sum(quota.values()) > n:  # trim rounding overshoot from the largest types
+        t = max(quota, key=lambda t: quota[t])
+        quota[t] -= 1
+    keep = set()
+    for t, group in by_type.items():
+        group = sorted(group, key=lambda q: hashlib.sha1(str(q.question_id).encode()).hexdigest())
+        keep.update(id(q) for q in group[: quota[t]])
+    return [q for q in qs if id(q) in keep]
 
 
 def summarize(rows: list[dict], cfg: dict, prices: dict) -> dict:
@@ -174,7 +207,7 @@ def _embedder_label(cfg: dict) -> str:
 
 
 def run(config_path: str, questions: str | None = None, limit: int | None = None, judge: bool = False,
-        no_generate: bool = False, split: str = "all") -> dict:
+        no_generate: bool = False, split: str = "all", sample: int | None = None) -> dict:
     cfg = load_config(config_path)
     if split != "all":
         cfg["name"] = f"{cfg['name']}@{split}"
@@ -185,26 +218,39 @@ def run(config_path: str, questions: str | None = None, limit: int | None = None
         corpus_doc_ids=set(pipe.docs) if ev.get("only_indexed_gold", True) else None,
         limit=limit or ev.get("limit"),
     )
-    qs = split_questions(qs, split)
+    qs = sample_questions(split_questions(qs, split), sample)
+    if sample:
+        cfg["name"] = f"{cfg['name']}#n{len(qs)}"
     judge_obj = None
     if judge:
-        from evals.judge import LLMJudge
+        from evals.judge import build_judge
 
-        jc = ev.get("judge", {})
-        judge_obj = LLMJudge(jc.get("model", "claude-opus-5-5"), jc.get("effort", "low"))
+        judge_obj = build_judge(ev.get("judge", {}))
     run_id = f"{cfg['name']}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')[:-3]}"
     out_dir = RESULTS_DIR / "runs" / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"[{run_id}] {pipe.build_stats} | {len(qs)} questions")
     rows = []
     t0 = time.perf_counter()
-    with (out_dir / "per_question.jsonl").open("w") as f:
-        for i, q in enumerate(qs):
-            r = evaluate_question(pipe, q, judge_obj, generate=not no_generate)
-            rows.append(r)
-            f.write(json.dumps(r, default=str) + "\n")
+    # Two passes: answer every question, then judge them all. A local generator and a local judge
+    # can't both fit in GPU memory, so interleaving them would reload a model on every question.
+    # Retrieve for every question first: with a local LLM on the same GPU, the GPU reranker
+    # otherwise competes with it for memory and slows retrieval ~30x.
+    retrieved = [pipe.retrieve(q.question) for q in qs] if pipe.generator is not None else [None] * len(qs)
+    for i, q in enumerate(qs):
+        rows.append(evaluate_question(pipe, q, None, generate=not no_generate, retrieved=retrieved[i]))
+        if (i + 1) % 25 == 0:
+            print(f"  {i + 1}/{len(qs)}", flush=True)
+    if judge_obj is not None:
+        for i, (q, r) in enumerate(zip(qs, rows)):
+            if "answer" in r:
+                judge_row(r, q, judge_obj)
             if (i + 1) % 25 == 0:
-                print(f"  {i + 1}/{len(qs)}")
+                print(f"  judged {i + 1}/{len(qs)}", flush=True)
+    with (out_dir / "per_question.jsonl").open("w", encoding="utf-8") as f:
+        for r in rows:
+            r.pop("_context", None)
+            f.write(json.dumps(r, default=str) + "\n")
     summary = summarize(rows, cfg, cfg.get("generation", {}).get("prices", {}))
     summary.update(split=split, run_id=run_id, config=cfg, build=pipe.build_stats, git=_git_sha(),
                    wall_s=round(time.perf_counter() - t0, 1), judged=judge)
@@ -216,7 +262,7 @@ def run(config_path: str, questions: str | None = None, limit: int | None = None
         "retrieval": cfg["retrieval"]["mode"],
         "embedder": _embedder_label(cfg),
         "rerank": (cfg.get("rerank") or {}).get("model", "-") if (cfg.get("rerank") or {}).get("enabled") else "-",
-        "generator": "-" if no_generate or not gen else (gen.get("model") if gen.get("kind") == "claude" else gen.get("kind", "-")),
+        "generator": "-" if no_generate or not gen else (gen.get("model") if gen.get("kind") in ("claude", "ollama") else gen.get("kind", "-")),
     }
     append_table(summary, meta)
     print(json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in summary.items()
@@ -232,9 +278,10 @@ def main() -> None:
     ap.add_argument("--judge", action="store_true", help="LLM-judge correctness/completeness/faithfulness")
     ap.add_argument("--split", default="all", choices=["all", "dev", "test"],
                     help="dev/test halves (stratified by question type) for tuning without overfitting")
+    ap.add_argument("--sample", type=int, help="stratified sample of N questions (keeps the type mix)")
     ap.add_argument("--no-generate", action="store_true", help="retrieval metrics only (fast, free)")
     a = ap.parse_args()
-    run(a.config, a.questions, a.limit, a.judge, a.no_generate, a.split)
+    run(a.config, a.questions, a.limit, a.judge, a.no_generate, a.split, a.sample)
 
 
 if __name__ == "__main__":

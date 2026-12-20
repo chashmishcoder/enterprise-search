@@ -200,3 +200,67 @@ the best retrieval pipeline: recall@10 0.823, MRR 0.710. bge-base is not worth 3
 embedding time and 1.5x the query latency for retrieval here. To lift semantic and completeness
 questions, try a different model family (e5 / nomic / Voyage) or query rewriting, rather than a
 bigger BGE or new fusion weights. Retrieval is now good enough to start answer-generation evals.
+
+## 24: Answer generation with a local open-weight model (Qwen 3.5 9B, $0)
+
+**Question:** With the best retrieval (run 17), how good are cited answers from a free local model
+instead of a paid API?
+**Config:** `24_generate_qwen_local`: run-17 retrieval, top-5 chunks, generator `qwen3.5:9b` via
+Ollama (temperature 0, thinking off, 8K context). Judge: `granite4.1:8b` via Ollama with JSON-schema
+output, a different model family to limit self-preference. Everything runs on the RTX 5060 (8 GB).
+All 214 questions took 89 min end to end: retrieval first, then generation, then judging.
+
+| metric | value |
+|---|---|
+| correct (judge) / completeness (judge) | 0.824 / 0.763 (judge is lenient, see below) |
+| faithfulness (judge: claims supported by context) | 0.982 |
+| citation validity (cited ids really in context) | 0.987 |
+| citation precision / recall (doc level, answerable) | 0.692 / 0.643 |
+| refusal on unanswerable (20) / false refusal (194) | **0.90** / 0.103 |
+| uncited answers | 0.056 |
+| retrieval P50 / P95 | 869 / 1,040 ms |
+| generation P50 / P95 / P99 | 8.3 / 18.1 / 24.4 s |
+| cost per question | $0 (local) |
+| judge errors (unparseable JSON) | 4 / 214 |
+
+Judged correctness by question type: basic 0.85, constrained 0.85, intra-document 0.81,
+miscellaneous 0.93, project 1.00, **semantic 0.71** (20% refused), **completeness 0.50** (25%
+refused), info_not_found 1.00. The weak types are the ones where retrieval is weak (semantic
+recall@10 0.59, completeness 0.51), so most wrong answers are refusals or partial answers caused by
+missing documents, not hallucinations: faithfulness stays at 0.98.
+
+**Judge check.** I compared the judge's verdict with the gold answer by hand on 20 answers
+(stratified sample). The first judge prompt agreed 15/20, and all 5 misses were lenient. One was a
+refusal of an answerable question graded correct. The others were answers that gave a different
+fix, a different update cadence, contradicted latency targets, or said "the docs don't specify"
+when they did. Two changes followed:
+(1) refusals are now scored by rule (correct only when the question is unanswerable), and
+(2) the prompt says explicitly that a different cause or fix, or missing the main point, is wrong.
+On the same 20 answers the judge now agrees **16/20**. The rule fixed the refusal case, but the 8B
+judge still passes the four wrong answers. Treat the 0.82 correctness as an upper bound: on the
+checked sample the judge said 19/20 where I count 15/20, so true correctness is probably around
+0.65–0.75. An 8B judge is much weaker than a frontier model. Use it to compare runs, not as an
+absolute score, and re-check by hand whenever a decision depends on it. The judge output is also
+capped at 1,500 tokens, after Granite once looped to 19K tokens on a single answer.
+
+Examples (from the 214 run):
+- *Good:* "what time window did the team decide to audit for artifact uploads and repository
+  pushes?" → "between 2026-03-13T17:50Z and 2026-03-13T18:20Z [dsid_9a08…::0]". Exact, cited.
+- *Bad:* worker credential-refresh 429s. The gold fix is randomized 30–120 s jitter on refreshes.
+  The model answered "add a warmup delay between worker boots" and "single-threaded token
+  refresh", uncited, and the judge still marked it correct.
+- *Unanswerable:* "which public blockchain network do we anchor to and what smart contract
+  address…" → "I couldn't find this in the available documents. The provided context discusses
+  anchoring to a 'public ledger' or a 'customer-provided ledger endpoint' [dsid_bc51…::0]…".
+  Correct refusal, with a pointer to what the documents do say.
+
+**Practical notes.** The GPU reranker and the LLM do not fit in 8 GB together: interleaved,
+retrieval slowed to ~35 s per question. The harness now retrieves for all questions first, then
+generates, then judges, so each model has the GPU in turn. Qwen still runs about 13% on the CPU
+because the embedder and reranker keep ~1.5 GB loaded.
+
+**Decision:** the local stack is usable. It refuses well (90% on unanswerable, 10% false refusals),
+cites real chunks 99% of the time and rarely invents facts. The bottleneck is still retrieval on
+semantic and completeness questions, plus a judge too weak to trust on its own. Next: a stronger
+judge (a larger local model, or a small paid batch with Claude to calibrate the local judge),
+and retrieval work for semantic questions.

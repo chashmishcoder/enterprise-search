@@ -1,6 +1,8 @@
 """Answer generators.
 
 - claude:     Claude with grounded prompt + inline [chunk_id] citations, validated in code.
+- ollama:     any local open-weight model served by Ollama (e.g. qwen3.5:9b), same prompt and
+              citation rules as claude, $0 per query.
 - extractive: no-LLM baseline (returns the best-matching sentences from the top chunk, or
               refuses below a score threshold). Lets the whole harness run offline and gives a
               floor every LLM config has to beat.
@@ -64,10 +66,49 @@ class ClaudeGenerator:
         return ans, {**usage, "stop_reason": resp.stop_reason}
 
 
+def ollama_chat(base_url: str, payload: dict, timeout: float = 600) -> dict:
+    """POST /api/chat to a local Ollama server (stdlib only, non-streaming)."""
+    import json
+    import urllib.request
+
+    req = urllib.request.Request(
+        base_url.rstrip("/") + "/api/chat", data=json.dumps({**payload, "stream": False}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+class OllamaGenerator:
+    """Local open-weight model via Ollama. Temperature 0, thinking off, same SYSTEM prompt and
+    [chunk_id] citation validation as ClaudeGenerator."""
+
+    def __init__(self, model: str = "qwen3.5:9b", base_url: str = "http://localhost:11434",
+                 num_ctx: int = 8192, max_tokens: int = 1024, think: bool = False):
+        self.model, self.base_url, self.num_ctx, self.max_tokens, self.think = model, base_url, num_ctx, max_tokens, think
+        self.name = f"ollama:{model}"
+
+    def answer(self, question: str, chunks: list[ScoredChunk]) -> tuple[Answer, dict]:
+        out = ollama_chat(self.base_url, {
+            "model": self.model,
+            "messages": [{"role": "system", "content": SYSTEM},
+                         {"role": "user", "content": user_prompt(question, chunks)}],
+            "think": self.think,
+            "options": {"temperature": 0, "num_ctx": self.num_ctx, "num_predict": self.max_tokens},
+        }, timeout=300)
+        usage = {"input_tokens": out.get("prompt_eval_count", 0), "output_tokens": out.get("eval_count", 0),
+                 "stop_reason": out.get("done_reason")}
+        text = (out.get("message") or {}).get("content", "").strip()
+        return strip_invalid(validate_answer(text, [c.chunk.chunk_id for c in chunks])), usage
+
+
 def build_generator(cfg: dict):
     kind = cfg.get("kind", "extractive")
     if kind == "extractive":
         return ExtractiveGenerator(cfg.get("min_overlap", 0.3))
     if kind == "claude":
         return ClaudeGenerator(cfg.get("model", "claude-opus-5-5"), cfg.get("effort", "low"), cfg.get("max_tokens", 4000))
+    if kind == "ollama":
+        return OllamaGenerator(cfg.get("model", "qwen3.5:9b"), cfg.get("base_url", "http://localhost:11434"),
+                               cfg.get("num_ctx", 8192), cfg.get("max_tokens", 1024), cfg.get("think", False))
     raise ValueError(f"unknown generator kind {kind}")

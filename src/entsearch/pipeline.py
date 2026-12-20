@@ -38,8 +38,10 @@ class Pipeline:
         hits = self.retriever.search(query, k or self.k, filters)
         return hits, (time.perf_counter() - t) * 1000
 
-    def run(self, query: str, filters: dict | None = None, generate: bool = True) -> Result:
-        hits, t_ret = self.retrieve(query, filters=filters)
+    def run(self, query: str, filters: dict | None = None, generate: bool = True,
+            retrieved: tuple[list[ScoredChunk], float] | None = None) -> Result:
+        """`retrieved` = (hits, retrieval_ms) from an earlier retrieve() call, to skip retrieval."""
+        hits, t_ret = retrieved if retrieved is not None else self.retrieve(query, filters=filters)
         res = Result(answer=None, retrieved=hits, timings_ms={"retrieval": t_ret})
         if generate and self.generator:
             t = time.perf_counter()
