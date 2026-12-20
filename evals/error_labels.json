@@ -1,0 +1,7 @@
+{
+  "qst_0465": {"stage": "judge", "cause": "judge_error", "note": "answer gives Thursday 18:00, same as gold; judge failed it for an extra date"},
+  "qst_0457": {"stage": "judge", "cause": "judge_error", "note": "approval needed over 30 in., email people-ops with location/dimensions/weight/method: matches gold"},
+  "qst_0295": {"stage": "judge", "cause": "judge_error", "note": "names v2.4.1 like the gold; omits only the helm revision"},
+  "qst_0387": {"stage": "judge", "cause": "judge_error", "note": "same cause as gold (stale SAML session_index role cache until re-auth)"},
+  "qst_0393": {"stage": "judge", "cause": "judge_error", "note": "root cause and mitigation match gold; judge completeness 0.89 yet failed"}
+}
