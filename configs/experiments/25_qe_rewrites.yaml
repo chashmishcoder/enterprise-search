@@ -1,0 +1,5 @@
+# Run-17 retrieval + query expansion by a local LLM (qwen3.5:9b, cached in data/processed/query_expansions.jsonl,
+# built by python -m evals.make_rewrites). Expansions are fused with the original by weighted RRF before the
+# reranker, which still scores against the original question.
+extends: 17_hybrid_bge_256_rerank_gpu.yaml
+query_expansion: {enabled: true, cache: data/processed/query_expansions.jsonl, use: [rewrites], w_original: 1.0, w_expansion: 0.5}

@@ -75,6 +75,15 @@ def build_retriever(chunks: list[Chunk], cfg: dict) -> tuple[object, dict]:
         r = HybridRetriever([bm25, dense], rc.get("weights"), rc.get("rrf_k", 60), rc.get("fanout", 50))
     else:
         raise ValueError(f"unknown retrieval mode {mode}")
+    qe = cfg.get("query_expansion") or {}
+    if qe.get("enabled"):
+        from entsearch.retrieval.expand import MultiQueryRetriever, load_expansions
+
+        exp = load_expansions(qe.get("cache", "data/processed/query_expansions.jsonl"))
+        r = MultiQueryRetriever(r, exp, tuple(qe.get("use", ["rewrites", "hyde"])), qe.get("w_original", 1.0),
+                                qe.get("w_expansion", 0.5), qe.get("rrf_k", 60), qe.get("fanout", 50),
+                                qe.get("live"))
+        stats["expansions_cached"] = len(exp)
     rr = cfg.get("rerank") or {}
     if rr.get("enabled"):
         from entsearch.retrieval.rerank import CrossEncoderReranker, FastEmbedReranker

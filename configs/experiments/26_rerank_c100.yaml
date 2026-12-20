@@ -1,0 +1,2 @@
+extends: 17_hybrid_bge_256_rerank_gpu.yaml
+rerank: {candidates: 100}   # control for 26_qe_both_w1_c100

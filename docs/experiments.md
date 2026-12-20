@@ -306,3 +306,86 @@ run takes about 3–4 h of judging on this laptop, which is fine overnight. Gran
 quick smoke tests only. The run-24 numbers above were graded by Granite. The key's 71% correct on a
 stratified sample is a better estimate of the true answer quality until run 24 is re-judged with
 phi4.
+
+## Run 24 re-graded with phi4:14b
+
+**Question:** What is the real answer quality of run 24 once a calibrated judge grades it?
+
+`python -m evals.regrade --run results/runs/24_generate_qwen_local-20261219T213748653 --config configs/experiments/24_generate_qwen_local.yaml`
+re-judges the stored answers without generating them again. It first rebuilds each answer's context by
+re-running retrieval; the top-5 documents matched the stored run for all 214 questions. Judging took
+2 h 24 min (correctness + faithfulness, two phi4 calls per answer), with 1 judge error.
+
+| metric | Granite 8B judge | phi4 14B judge |
+|---|---|---|
+| correct | 0.824 | **0.592** |
+| completeness | 0.763 | 0.623 |
+| faithfulness | 0.982 | 0.991 |
+
+| type (n) | Granite | phi4 |
+|---|---|---|
+| basic (61) | .85 | .70 |
+| semantic (51) | .71 | **.33** |
+| constrained (27) | .85 | .59 |
+| info_not_found (20) | 1.0 | 1.0 |
+| intra-document (16) | .81 | .69 |
+| miscellaneous (14) | .93 | .71 |
+| completeness (12) | .50 | **.18** |
+| project (10) | 1.0 | .50 |
+| conflicting info (3) | .67 | .67 |
+
+On the 56 hand-labelled key answers, phi4's verdicts here agree with the key on 54 (same as its
+calibration). The 0.59 counts refusals of answerable questions as wrong; it is lower than the key's
+71% because the key covers only non-refused answers.
+
+**Result:** answers are faithful (they rarely state anything the context doesn't support) but
+often miss the point or are incomplete, worst on semantic and completeness questions. **0.59 is the
+run-24 answer correctness of record**; the Granite 0.82 is superseded.
+
+## Runs 25–26: query rewriting and HyDE (did not hold up)
+
+**Question:** Do LLM-written search queries help the vague (semantic) and multi-part (completeness)
+questions that retrieval misses?
+
+**Method.** `python -m evals.make_rewrites` has qwen3.5:9b write, for each question, 3 rewrites worded
+like internal docs/Slack/tickets plus one short hypothetical answer passage (HyDE); cached in
+`data/processed/query_expansions.jsonl` (4.6 s per question P50, 5.6 s P95, no failures).
+`MultiQueryRetriever` (`src/entsearch/retrieval/expand.py`) runs the run-17 hybrid retriever for the
+original and for each expansion, fuses the lists with weighted RRF, and the GPU reranker then scores
+the fused candidates against the **original** question. Variants chosen on `--split dev`, the best one
+checked once on `--split test`. Retrieval-only (`--no-generate`).
+
+Dev (109 questions), recall@10 and retrieval P50 (excludes the ~4.6 s LLM rewrite call):
+
+| config | expansions | w_expansion | rerank pool | R@5 | R@10 | R@20 | MRR | semantic R@10 | completeness R@10 | ret P50 ms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 17 (baseline) | — | — | 50 | .750 | .840 | .854 | .690 | .615 | .500 | 882 |
+| 25_qe_rewrites | rewrites | 0.5 | 50 | .755 | .837 | .863 | .689 | .615 | .528 | 1355 |
+| 25_qe_hyde | HyDE | 0.5 | 50 | .750 | .840 | .854 | .690 | .615 | .500 | 1181 |
+| 25_qe_both | both | 0.5 | 50 | .755 | .846 | .871 | .693 | .654 | .472 | 1629 |
+| 26_qe_rewrites_w1 | rewrites | 1.0 | 50 | .775 | .841 | .878 | .694 | .654 | .431 | 1329 |
+| **26_qe_hyde_w1** | HyDE | 1.0 | 50 | .764 | **.856** | .880 | .691 | .692 | .472 | 1186 |
+| 26_qe_both_w1 | both | 1.0 | 50 | .766 | .852 | .879 | .700 | .692 | .451 | 1635 |
+| 26_rerank_c100 (control) | — | — | 100 | .762 | .801 | .875 | .686 | .500 | .521 | 1468 |
+| 26_qe_both_w1_c100 | both | 1.0 | 100 | .734 | .832 | .896 | .686 | .615 | .444 | 2292 |
+
+A first-round bug in the design, worth knowing: at w_expansion 0.5 a document found **only** by a
+single expansion can never enter the top-50 rerank pool, because the original list's 50th item
+(1/110) outscores an expansion's rank-1 item (0.5/61). That is why 25_qe_hyde equals the baseline
+exactly. Equal weights (runs 26) fix it. Widening the rerank pool to 100 hurts: more candidates give
+the cross-encoder more chances to promote a wrong chunk.
+
+Test (105 questions), the dev winner vs run 17 on the same split:
+
+| config | R@1 | R@5 | R@10 | R@20 | MRR | nDCG@10 | semantic R@10 | ret P50 / P95 ms |
+|---|---|---|---|---|---|---|---|---|
+| 17 | .570 | .767 | .805 | .843 | .731 | .725 | .560 | 871 / 1039 |
+| 26_qe_hyde_w1 | .543 | .725 | .806 | .833 | .711 | .708 | .560 | 1167 / 1411 |
+
+**Result: no real gain.** The dev +1.6 points of recall@10 (already under the 2-point bar) became
++0.1 on test, with recall@1/@5 and MRR slightly worse, for ~5 s extra latency per query (LLM call +
+300 ms more retrieval). Run 17 stays the retrieval config; query expansion is left off (the code and
+configs stay for reference) and no generation run was made with it. The semantic misses are not
+fixed by paraphrasing the question. Next candidates are elsewhere: give the generator more context or
+better chunks for completeness questions, or look at what the missed semantic gold documents
+actually contain.
