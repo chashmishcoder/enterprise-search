@@ -264,3 +264,45 @@ cites real chunks 99% of the time and rarely invents facts. The bottleneck is st
 semantic and completeness questions, plus a judge too weak to trust on its own. Next: a stronger
 judge (a larger local model, or a small paid batch with Claude to calibrate the local judge),
 and retrieval work for semantic questions.
+
+## Judge calibration: which free local model can grade answers?
+
+**Question:** The 8B judge used for run 24 looked lenient. Which local model agrees best with a
+careful reading of the gold answers?
+
+**Answer key.** `data/eval/judge_key.jsonl` holds 60 answers from run 24: 56 non-refused answers
+stratified across all question types (13 basic, 14 semantic, 7 constrained, 5 intra-document,
+5 completeness, 4 miscellaneous, 3 project, 3 conflicting-info, 2 info-not-found), plus 4 refusals
+that are scored by rule and not sent to the judge. Each entry has a correct/incorrect label and a
+one-line reason. **The labels were made by Claude reading each answer against the gold answer and
+answer facts, not by a human** (`labeler: "claude-handcheck"`). A person should spot-check about 10
+of them before relying on the key. On this key, 40 of the 56 answers are correct (71%).
+
+**Method.** `python -m evals.calibrate_judge --kind ollama --model <model>` runs the judge's
+correctness check (strict prompt) on the 56 answers and compares with the key. False-pass is the
+share of truly wrong answers the judge passed; false-fail is the share of truly right answers it
+failed. Rows are appended to `results/judge_calibration.md`.
+
+| judge | size | agreement | Cohen's kappa | false-pass | false-fail | errors | s / call |
+|---|---|---|---|---|---|---|---|
+| granite4.1:8b (run-24 judge) | 5.3 GB | 0.815 | 0.37 | **0.71** | 0.00 | 2 | 7.4 |
+| qwen3.5:9b (also the generator) | 6.6 GB | 0.865 | 0.70 | 0.07 | 0.16 | 4 | 9.7 |
+| **phi4:14b** | 9.1 GB | **0.946** | **0.87** | 0.06 | 0.05 | **0** | 36.0 |
+
+**Result:** **phi4:14b** wins clearly: it agrees on 53 of 56 answers, kappa 0.87, with no
+unparseable outputs. It does not fit in 8 GB of VRAM, so Ollama runs it about 44% on the CPU,
+at roughly 36 s per correctness call (5x slower than Granite). Granite passes 10 of the 14 wrong
+answers. It approves almost anything that sounds plausible, so the run-24 "0.82 correct" was
+inflated. Qwen is strict rather than self-favouring: it fails 6 of 37 right answers, mostly long
+partial-but-consistent ones, and 4 of its replies broke off mid-JSON.
+
+phi4's three disagreements: it passed one answer that said a header "is not specified" when the
+gold answer gives it, and failed two long answers that cover the gold procedure with extra or
+reworded steps.
+
+**Decision:** phi4:14b is now the default judge in `24_generate_qwen_local` (Microsoft, MIT
+license). Above the ~85% bar, so no paid judge is needed for now. Cost: a full 214-question judged
+run takes about 3–4 h of judging on this laptop, which is fine overnight. Granite stays useful for
+quick smoke tests only. The run-24 numbers above were graded by Granite. The key's 71% correct on a
+stratified sample is a better estimate of the true answer quality until run 24 is re-judged with
+phi4.

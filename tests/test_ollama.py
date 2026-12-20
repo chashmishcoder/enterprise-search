@@ -67,3 +67,13 @@ def test_refusals_scored_by_rule_not_judge():
     judge_row(r1, q_ans, Boom())
     judge_row(r2, q_unans, Boom())
     assert r1["correct"] == 0.0 and r2["correct"] == 1.0
+
+
+def test_judge_agreement_stats():
+    from evals.calibrate_judge import agreement_stats
+
+    # judge, key: 2 true pass, 1 true fail, 1 false pass, 0 false fail
+    s = agreement_stats([(True, True), (True, True), (False, False), (True, False)])
+    assert s["agreement"] == 0.75 and s["fp"] == 1 and s["fn"] == 0
+    assert s["false_pass_rate"] == 0.5 and s["false_fail_rate"] == 0.0
+    assert abs(s["kappa"] - 0.5) < 1e-9

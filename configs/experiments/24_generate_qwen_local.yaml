@@ -14,4 +14,6 @@ generation:
   context_k: 5
   prices: {}
 eval:
-  judge: {kind: ollama, model: granite4.1:8b}
+  # phi4:14b agreed best with the hand-labelled key (results/judge_calibration.md); ~36 s per call
+  # on an 8 GB GPU (about half runs on the CPU). granite4.1:8b is 5x faster but passes most wrong answers.
+  judge: {kind: ollama, model: phi4:14b}
