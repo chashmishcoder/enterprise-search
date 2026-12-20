@@ -21,7 +21,7 @@ voyage = ["voyageai>=0.3"]
 qdrant = ["qdrant-client>=1.10"]
 # Serving
 api = ["fastapi>=0.115", "uvicorn[standard]>=0.30"]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff>=0.6", "httpx>=0.27"]  # httpx: FastAPI TestClient
 all = ["entsearch[ml,llm,voyage,qdrant,api,dev]"]
 
 [build-system]

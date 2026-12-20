@@ -1,0 +1,4 @@
+# Run 24 (run-17 retrieval + qwen3.5:9b, phi4 judge) with the top 10 chunks as context instead of 5.
+# Error analysis: 15 wrong answers had the gold doc at rank 6-10. 10 chunks ~ 6.5k prompt tokens max.
+extends: 24_generate_qwen_local.yaml
+generation: {context_k: 10, num_ctx: 10240}

@@ -100,7 +100,7 @@ def evaluate_question(pipe: Pipeline, q, judge=None, generate=True, retrieved=No
     return row
 
 
-def judge_row(row: dict, q, judge) -> None:
+def judge_row(row: dict, q, judge, faithfulness: bool = True) -> None:
     """LLM-judge one answered row in place (correctness/completeness, and faithfulness to the
     context it was given). Judge failures are recorded, not raised."""
     if row["refused"]:
@@ -112,8 +112,9 @@ def judge_row(row: dict, q, judge) -> None:
     try:
         j = judge.correctness(q.question, q.gold_answer, q.answer_facts, row["answer"])
         row.update(correct=float(j["correct"]), completeness=j["completeness"], judge_reasoning=j["reasoning"])
-        f = judge.faithfulness(row["answer"], row["_context"])
-        row["faithfulness"] = f["faithfulness"]
+        if faithfulness:
+            f = judge.faithfulness(row["answer"], row["_context"])
+            row["faithfulness"] = f["faithfulness"]
     except Exception as e:  # keep the run going; count judge failures
         row["judge_error"] = repr(e)
 
@@ -207,7 +208,7 @@ def _embedder_label(cfg: dict) -> str:
 
 
 def run(config_path: str, questions: str | None = None, limit: int | None = None, judge: bool = False,
-        no_generate: bool = False, split: str = "all", sample: int | None = None) -> dict:
+        no_generate: bool = False, split: str = "all", sample: int | None = None, faithfulness: bool = True) -> dict:
     cfg = load_config(config_path)
     if split != "all":
         cfg["name"] = f"{cfg['name']}@{split}"
@@ -244,7 +245,7 @@ def run(config_path: str, questions: str | None = None, limit: int | None = None
     if judge_obj is not None:
         for i, (q, r) in enumerate(zip(qs, rows)):
             if "answer" in r:
-                judge_row(r, q, judge_obj)
+                judge_row(r, q, judge_obj, faithfulness)
             if (i + 1) % 25 == 0:
                 print(f"  judged {i + 1}/{len(qs)}", flush=True)
     with (out_dir / "per_question.jsonl").open("w", encoding="utf-8") as f:
@@ -279,9 +280,11 @@ def main() -> None:
     ap.add_argument("--split", default="all", choices=["all", "dev", "test"],
                     help="dev/test halves (stratified by question type) for tuning without overfitting")
     ap.add_argument("--sample", type=int, help="stratified sample of N questions (keeps the type mix)")
+    ap.add_argument("--no-faithfulness", action="store_true",
+                    help="judge correctness only (halves judging time with a slow local judge)")
     ap.add_argument("--no-generate", action="store_true", help="retrieval metrics only (fast, free)")
     a = ap.parse_args()
-    run(a.config, a.questions, a.limit, a.judge, a.no_generate, a.split, a.sample)
+    run(a.config, a.questions, a.limit, a.judge, a.no_generate, a.split, a.sample, not a.no_faithfulness)
 
 
 if __name__ == "__main__":

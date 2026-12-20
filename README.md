@@ -18,6 +18,25 @@ make smoke    # full pipeline + eval on a 12-doc sample corpus, offline, no API 
 `make smoke` appends a row to `results/results.md` and writes per-question detail to
 `results/runs/<run_id>/`.
 
+## Run the app (Windows, local GPU, free)
+
+Needs [Ollama](https://ollama.com) with `qwen3.5:9b` pulled, and the processed corpus from `make data`.
+From the repo root in PowerShell:
+
+```powershell
+.\.venv\Scripts\pip install -e ".[ml,api]"
+$env:PYTHONPATH = "src;."
+$env:ENTSEARCH_CONFIG = "configs/experiments/27_ctx10.yaml"   # best config (run 27)
+.\.venv\Scripts\uvicorn app.api:app --port 8000
+```
+
+Open http://localhost:8000. The first start embeds the corpus (cached in `indexes/` afterwards).
+Each answer shows numbered citation markers (click one to open the cited chunk with its title, source,
+author and date), a source-type filter, and the time spent in search, rerank and answer generation.
+Every query is logged to `logs/queries.jsonl`; `GET /metrics/latency` (and the Latency panel on the page)
+gives P50/P95/P99 per stage. Without a GPU or Ollama, `configs/sample.yaml` (the default) runs offline on a
+12-document sample with an extractive answerer.
+
 ## Real data
 
 ```bash

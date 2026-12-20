@@ -389,3 +389,66 @@ configs stay for reference) and no generation run was made with it. The semantic
 fixed by paraphrasing the question. Next candidates are elsewhere: give the generator more context or
 better chunks for completeness questions, or look at what the missed semantic gold documents
 actually contain.
+
+## Run 27: 10 chunks of context (adopted) and an "answer if stated" prompt (not adopted)
+
+**Question:** The error analysis found 15 wrong answers whose gold doc ranked 6–10 (cut off by
+`context_k: 5`) and 14 that refused or said "not specified" with the fact in context. Do 10 chunks of
+context and/or a less cautious prompt fix them?
+
+**Variants** (run-24 pipeline otherwise: run-17 retrieval, qwen3.5:9b, phi4:14b judge):
+`27_ctx10` (context_k 10, num_ctx 10240) and `27_ctx10_prompt` (plus prompt v2: "if any chunk states
+the fact the question asks for, answer from it and cite it; refuse only when no chunk is relevant",
+refusal sentence and citation rules unchanged). Chosen on `--split dev` (correctness-only judging,
+`--no-faithfulness`), confirmed on `--split test` with full judging. The baseline is the phi4-re-graded
+run 24 restricted to the same questions (same answers, same judge).
+
+Dev (109 questions):
+
+| | correct | completeness | false refusal | refusal on unanswerable (10) | citation valid | gen P50 / P95 |
+|---|---|---|---|---|---|---|
+| run 24 (5 chunks) | 0.560 (61) | 0.598 | 0.131 | 0.90 | 0.989 | 7.8 / 16.1 s |
+| **27_ctx10** | **0.633 (69)** | 0.678 | 0.051 | 0.70 | 0.950 | 12.0 / 24.9 s |
+| 27_ctx10_prompt | 0.624 (68) | 0.657 | 0.081 | 0.70 | 0.962 | 12.2 / 24.7 s |
+
+The prompt adds nothing on top of the extra context, so only `27_ctx10` went to test. On dev, the
+unanswerable questions that were not refused with the exact sentence still said the information was
+missing and were all graded correct.
+
+Test (105 questions, full judging):
+
+| | correct | completeness | faithfulness | false refusal | refusal on unanswerable (10) | citation valid / precision | gen P50 / P95 |
+|---|---|---|---|---|---|---|---|
+| run 24 (5 chunks) | 0.625 (65) | 0.650 | 0.998 | 0.074 | 0.90 | 0.985 / 0.714 | 8.5 / 21.2 s |
+| **27_ctx10** | **0.663 (69)** | 0.711 | 0.999 | 0.074 | 0.90 | 0.965 / 0.674 | 11.6 / 31.1 s |
+
+Test correctness by type, 5 → 10 chunks: semantic .28 → .36, completeness .20 → .40,
+project 0.80 → 1.0, basic .73 → .77; constrained, intra-document, miscellaneous and info_not_found
+unchanged; the single conflicting-info question went from right to wrong.
+
+**Result:** the gain holds but is modest. On test it is +3.8 points (6 answers fixed, 2 broken, +4 net).
+Over both halves it is +5.6 points (18 fixed, 6 broken; two-sided sign test p ≈ 0.02). Of the 29
+questions the error analysis targeted, 10 are now correct (7 of 18 on dev, 3 of 11 on test).
+Faithfulness is unchanged. Costs: about 3 s more per answer (P95 up 10 s) and slightly lower citation
+validity and precision, because more look-alike chunks get cited.
+
+**Decision:** `27_ctx10` is the default pipeline (README and app). Prompt v2 stays in the code but is
+off. Estimated answer correctness for the default over all 214 questions: about 0.59 + 0.056 ≈ 0.65.
+
+## Web app (week 3)
+
+`app/api.py` + `app/static/index.html` (FastAPI, no build step):
+- **Answers and sources:** answers have numbered citation markers that open the cited chunk (title,
+  source, author, date, channel, text), plus the other top results.
+- **Filter and empty states:** a source-type filter (Slack / Confluence / Jira), and states for "no
+  answer found" and "no results".
+- **Timings:** search, rerank and answer generation are timed separately for each query. The pipeline
+  now records `search` and `rerank` inside `retrieval`.
+- **Query log:** every query goes to `logs/queries.jsonl` (gitignored). `GET /metrics/latency` returns
+  P50/P95/P99 per stage over the last 1,000 queries, shown in a Latency panel.
+- **Tests:** 6 API tests with FastAPI's TestClient on the offline sample config.
+
+Smoke test on the real corpus with `27_ctx10` (Qwen on the laptop GPU):
+- **Typical query:** search 0.2–0.5 s, rerank 0.5–0.9 s, generation 6–16 s.
+- **First query:** about 17 s, including loading Qwen.
+- **Start-up:** building the index from the embedding cache takes about 60 s.

@@ -11,6 +11,19 @@ Rules:
 - Be concise: answer in a few sentences or a short list."""
 
 
+# v2 (run 27): the error analysis found 14 of 32 answer failures were refusals or "the documents do
+# not specify" while a context chunk held the fact. Same rules as v1 except the refusal condition.
+SYSTEM_V2 = SYSTEM.replace(
+    f'- If the context does not contain the answer, reply with exactly: "{REFUSAL}" and nothing else.',
+    "- If any chunk states the fact the question asks for, answer from it and cite it, even when the chunk "
+    "words it differently from the question.\n"
+    f'- Reply with exactly: "{REFUSAL}" and nothing else only when no chunk is relevant to the question.',
+)
+assert SYSTEM_V2 != SYSTEM
+
+SYSTEM_PROMPTS = {"v1": SYSTEM, "v2": SYSTEM_V2}
+
+
 def format_context(chunks: list[ScoredChunk]) -> str:
     parts = []
     for sc in chunks:

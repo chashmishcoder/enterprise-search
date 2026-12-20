@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from entsearch.schema import ScoredChunk
 
 
@@ -14,11 +16,18 @@ class CrossEncoderReranker:
 
         self.base, self.model, self.candidates = base, CrossEncoder(model, device=torch_device()), candidates
 
+    last_timings: dict[str, float] = {}
+
     def search(self, query: str, k: int = 10, filters: dict | None = None) -> list[ScoredChunk]:
+        t = time.perf_counter()
         cands = self.base.search(query, self.candidates, filters)
+        t_search = (time.perf_counter() - t) * 1000
         if not cands:
+            self.last_timings = {"search": t_search, "rerank": 0.0}
             return []
+        t = time.perf_counter()
         scores = self.model.predict([(query, c.chunk.render()) for c in cands])
+        self.last_timings = {"search": t_search, "rerank": (time.perf_counter() - t) * 1000}
         ranked = sorted(zip(cands, scores), key=lambda x: -x[1])[:k]
         return [ScoredChunk(c.chunk, float(s), "rerank") for c, s in ranked]
 
@@ -32,9 +41,14 @@ class FastEmbedReranker(CrossEncoderReranker):
         self.base, self.model, self.candidates = base, TextCrossEncoder(model), candidates
 
     def search(self, query: str, k: int = 10, filters: dict | None = None) -> list[ScoredChunk]:
+        t = time.perf_counter()
         cands = self.base.search(query, self.candidates, filters)
+        t_search = (time.perf_counter() - t) * 1000
         if not cands:
+            self.last_timings = {"search": t_search, "rerank": 0.0}
             return []
+        t = time.perf_counter()
         scores = list(self.model.rerank(query, [c.chunk.render() for c in cands]))
+        self.last_timings = {"search": t_search, "rerank": (time.perf_counter() - t) * 1000}
         ranked = sorted(zip(cands, scores), key=lambda x: -x[1])[:k]
         return [ScoredChunk(c.chunk, float(s), "rerank") for c, s in ranked]

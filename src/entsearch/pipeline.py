@@ -38,14 +38,25 @@ class Pipeline:
         hits = self.retriever.search(query, k or self.k, filters)
         return hits, (time.perf_counter() - t) * 1000
 
+    def stage_timings(self) -> dict[str, float]:
+        """Sub-stages of the last retrieve(): candidate search vs cross-encoder rerank (if any)."""
+        return dict(getattr(self.retriever, "last_timings", {}) or {})
+
     def run(self, query: str, filters: dict | None = None, generate: bool = True,
             retrieved: tuple[list[ScoredChunk], float] | None = None) -> Result:
         """`retrieved` = (hits, retrieval_ms) from an earlier retrieve() call, to skip retrieval."""
-        hits, t_ret = retrieved if retrieved is not None else self.retrieve(query, filters=filters)
-        res = Result(answer=None, retrieved=hits, timings_ms={"retrieval": t_ret})
+        if retrieved is not None:
+            hits, t_ret = retrieved
+            sub = {}
+        else:
+            hits, t_ret = self.retrieve(query, filters=filters)
+            sub = self.stage_timings()
+        # "retrieval" stays the full search time (candidates + rerank) so results tables stay comparable;
+        # "search" and "rerank" split it when a reranker is configured.
+        res = Result(answer=None, retrieved=hits, timings_ms={"retrieval": t_ret, **sub})
         if generate and self.generator:
             t = time.perf_counter()
             res.answer, res.usage = self.generator.answer(query, hits[: self.context_k])
             res.timings_ms["generation"] = (time.perf_counter() - t) * 1000
-        res.timings_ms["total"] = sum(res.timings_ms.values())
+        res.timings_ms["total"] = t_ret + res.timings_ms.get("generation", 0.0)
         return res

@@ -84,14 +84,17 @@ class OllamaGenerator:
     [chunk_id] citation validation as ClaudeGenerator."""
 
     def __init__(self, model: str = "qwen3.5:9b", base_url: str = "http://localhost:11434",
-                 num_ctx: int = 8192, max_tokens: int = 1024, think: bool = False):
+                 num_ctx: int = 8192, max_tokens: int = 1024, think: bool = False, system_prompt: str = "v1"):
+        from entsearch.generation.prompts import SYSTEM_PROMPTS
+
         self.model, self.base_url, self.num_ctx, self.max_tokens, self.think = model, base_url, num_ctx, max_tokens, think
+        self.system = SYSTEM_PROMPTS[system_prompt]
         self.name = f"ollama:{model}"
 
     def answer(self, question: str, chunks: list[ScoredChunk]) -> tuple[Answer, dict]:
         out = ollama_chat(self.base_url, {
             "model": self.model,
-            "messages": [{"role": "system", "content": SYSTEM},
+            "messages": [{"role": "system", "content": self.system},
                          {"role": "user", "content": user_prompt(question, chunks)}],
             "think": self.think,
             "options": {"temperature": 0, "num_ctx": self.num_ctx, "num_predict": self.max_tokens},
@@ -110,5 +113,6 @@ def build_generator(cfg: dict):
         return ClaudeGenerator(cfg.get("model", "claude-opus-5-5"), cfg.get("effort", "low"), cfg.get("max_tokens", 4000))
     if kind == "ollama":
         return OllamaGenerator(cfg.get("model", "qwen3.5:9b"), cfg.get("base_url", "http://localhost:11434"),
-                               cfg.get("num_ctx", 8192), cfg.get("max_tokens", 1024), cfg.get("think", False))
+                               cfg.get("num_ctx", 8192), cfg.get("max_tokens", 1024), cfg.get("think", False),
+                               cfg.get("system_prompt", "v1"))
     raise ValueError(f"unknown generator kind {kind}")

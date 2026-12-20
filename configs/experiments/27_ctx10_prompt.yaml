@@ -1,0 +1,4 @@
+# 27_ctx10 + answer prompt v2: answer when any chunk states the fact; refuse only when no chunk is relevant
+# (error analysis: 14 answer failures refused or said "not specified" with the fact in context).
+extends: 27_ctx10.yaml
+generation: {system_prompt: v2}
