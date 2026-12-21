@@ -12,13 +12,18 @@ ENV PYTHONUNBUFFERED=1 PYTHONUTF8=1 PIP_NO_CACHE_DIR=1 \
 WORKDIR /app
 # CPU-only torch first, so sentence-transformers doesn't pull the multi-GB CUDA build.
 RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
+# Dependencies and models before the source, so a code change only rebuilds the last layers.
 COPY pyproject.toml README.md ./
-COPY src ./src
-RUN pip install -e ".[ml,ml-gpu,api]"
+RUN python -c "import tomllib; d = tomllib.load(open('pyproject.toml', 'rb'))['project']; \
+    o = d['optional-dependencies']; print('\n'.join(d['dependencies'] + o['ml'] + o['ml-gpu'] + o['api']))" > /tmp/req.txt \
+ && pip install -r /tmp/req.txt
 
 # Bake the query embedder and the reranker into the image so a restart never waits on a download.
 RUN python -c "from sentence_transformers import SentenceTransformer as S; S('BAAI/bge-small-en-v1.5', device='cpu')" \
  && python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder as T; T('Xenova/ms-marco-MiniLM-L-6-v2')"
+
+COPY src ./src
+RUN pip install --no-deps -e .
 
 COPY app ./app
 COPY evals ./evals

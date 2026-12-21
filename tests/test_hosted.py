@@ -152,3 +152,37 @@ def test_window_filter_drops_old_rows(tmp_path):
     log.write_text("\n".join(json.dumps(r) for r in rows) + "\n{broken", encoding="utf-8")
     assert latency_stats(log, "24h", now=now)["n"] == 2
     assert latency_stats(log, "all", now=now)["stages"]["server"]["p50"] == 300.0
+
+
+def test_compact_bm25_matches_reference_scores():
+    """The CSR BM25 index must score exactly like the textbook dict-of-postings version."""
+    import math
+    import random
+    from collections import Counter, defaultdict
+
+    from entsearch.retrieval.bm25 import BM25Retriever, tokenize
+
+    rnd = random.Random(3)
+    vocab = [f"term{i}" for i in range(40)]
+    chunks = [Chunk(f"d{i}::0", f"d{i}", rnd.choice(["slack", "jira"]), f"title {i}",
+                    " ".join(rnd.choices(vocab, k=rnd.randint(3, 30)))) for i in range(300)]
+    r = BM25Retriever(chunks)
+    post, lens = defaultdict(list), []
+    for i, c in enumerate(chunks):
+        toks = tokenize(c.render())
+        lens.append(len(toks))
+        for t, f in Counter(toks).items():
+            post[t].append((i, f))
+    avgdl, n, k1, b = sum(lens) / len(lens), len(chunks), 1.5, 0.75
+    for q in ["term1 term7", "term3 title 12", "nothing here", "term39 term0 term5 term5"]:
+        ref = defaultdict(float)
+        for t in set(tokenize(q)):
+            idf = math.log(1 + (n - len(post[t]) + 0.5) / (len(post[t]) + 0.5))
+            for i, f in post[t]:
+                ref[i] += idf * f * (k1 + 1) / (f + k1 * (1 - b + b * lens[i] / avgdl))
+        idx, s = r.scores(q)
+        assert dict(zip(idx.tolist(), s.tolist())) == pytest.approx(dict(ref))
+        hits = r.search(q, 10)
+        assert [h.score for h in hits] == sorted(ref.values(), reverse=True)[:10]
+        jira = r.search(q, 5, {"source_type": ["jira"]})
+        assert all(h.chunk.source_type == "jira" for h in jira)
