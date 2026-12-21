@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup of a fresh Ubuntu 22.04/24.04 VM (Oracle Cloud Always Free Ampere A1, or any VPS).
+# One-time setup of a fresh Ubuntu 22.04/24.04 VM (Azure, Oracle Cloud, or any VPS).
 # Run as the default user (ubuntu) from the repo root:  bash deploy/server_setup.sh
 set -euo pipefail
 
@@ -9,14 +9,14 @@ if ! command -v docker >/dev/null; then
   sudo usermod -aG docker "$USER"
 fi
 
-echo "== Firewall: open 80/443 (Oracle Ubuntu images reject everything but SSH by default)"
+echo "== Firewall: open 80/443 in iptables (Oracle Ubuntu images reject everything but SSH; harmless elsewhere)"
 for port in 80 443; do
   sudo iptables -C INPUT -p tcp --dport "$port" -m state --state NEW -j ACCEPT 2>/dev/null \
-    || sudo iptables -I INPUT 5 -p tcp --dport "$port" -m state --state NEW -j ACCEPT
+    || sudo iptables -I INPUT 1 -p tcp --dport "$port" -m state --state NEW -j ACCEPT
 done
 if command -v netfilter-persistent >/dev/null; then sudo netfilter-persistent save; fi
 
-echo "== 4 GB swap (headroom while the index loads)"
+echo "== 4 GB swap (headroom on a 4 GB VM while the index loads)"
 if ! swapon --show | grep -q /swapfile; then
   sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
@@ -33,5 +33,5 @@ Done. Next:
   3. Edit deploy/.env (SITE_DOMAIN, API keys).
   4. docker compose -f deploy/docker-compose.yml up -d --build
   5. docker compose -f deploy/docker-compose.yml logs -f app   (wait for "Application startup complete")
-Also open TCP 80 and 443 in the VCN security list in the Oracle console (see docs/deploy.md).
+Also allow inbound TCP 80 and 443 in the cloud firewall: Azure NSG or Oracle VCN security list (docs/deploy.md).
 MSG

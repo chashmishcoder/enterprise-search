@@ -15,6 +15,7 @@ Settings for a public deployment (environment variables):
                             (default 86400; 0 = off). Free LLM tiers allow ~100 requests a day.
   ENTSEARCH_TRUST_PROXY     1 = take the client IP from X-Forwarded-For (set behind Caddy/nginx).
   ENTSEARCH_LOG_QUERIES     1 = also log the query text (off by default: real users' questions).
+  ENTSEARCH_LOW_MEMORY      1 = drop the full documents after indexing (saves RAM on a 4 GB VM).
 Requests with the header X-Load-Test: 1 are logged with synthetic=true and left out of /metrics/latency
 unless ?synthetic=true, so load tests don't mix with real traffic.
 """
@@ -46,6 +47,12 @@ LOG_QUERIES = os.environ.get("ENTSEARCH_LOG_QUERIES", "0") == "1"
 MAX_QUERY_CHARS = 500
 
 pipe = Pipeline(CFG)
+if os.environ.get("ENTSEARCH_LOW_MEMORY") == "1":
+    # The API only needs chunks; the full documents (kept for eval error analysis) cost a few hundred MB.
+    import gc
+
+    pipe.docs = {}
+    gc.collect()
 app = FastAPI(title="Enterprise Search")
 _log_lock = threading.Lock()
 # Retrieval is CPU-bound (BM25 in Python, embedding, cross-encoder), so on a 2-core host running requests

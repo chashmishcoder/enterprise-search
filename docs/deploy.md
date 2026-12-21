@@ -1,7 +1,8 @@
 # Deploying the public demo (free)
 
-Always-on public link on an **Oracle Cloud Always Free** VM, with free LLM APIs for the answers and
-per-stage P50/P95/P99 latency from real traffic.
+Always-on public link on a small Linux VM (**Azure for Students** credit, or an **Oracle Cloud Always
+Free** VM), with free LLM APIs for the answers and per-stage P50/P95/P99 latency from real traffic.
+The same Docker setup runs on either; only the VM creation steps differ.
 
 ```
 browser ──https──> Caddy (Let's Encrypt cert) ──> FastAPI app (Docker)
@@ -16,6 +17,7 @@ browser ──https──> Caddy (Let's Encrypt cert) ──> FastAPI app (Docke
 | Option | Free? | Always on | Notes |
 |---|---|---|---|
 | **Oracle Cloud Always Free, Ampere A1** | yes (card for verification) | yes | 2 ARM cores, 12 GB RAM since June 2026 (was 4/24). Enough: the index needs ~5-6 GB. |
+| **Azure for Students** ($100 credit / 12 months, no card) | yes, ~4 months | yes | Standard_B2als_v2 (2 vCPU, 4 GB) ≈ $24/month with disk and IP. Subscription just stops when credit runs out (no bill). |
 | Hugging Face Spaces | no | mostly | Docker/Gradio Spaces need PRO ($9/mo) since mid-2026; only static Spaces are free. |
 | Laptop + Cloudflare Tunnel | yes | no | Full GPU quality, but the link dies when the laptop sleeps. |
 | Render / Railway / Koyeb free | yes | sleeps | 512 MB RAM: too small for 138K+ chunks. |
@@ -38,7 +40,44 @@ tokens/min; OpenRouter `:free` 50/day; Gemini varies by model). The app copes by
 Measure the hosted reranker's recall before quoting numbers:
 `python -m evals.harness --config configs/deploy/cloud_cpu.yaml --no-generate` (with `ENTSEARCH_DEVICE=cpu`).
 
-## Steps
+## Option A: Azure for Students
+
+**Check the credit first.** The Education page can show US$0 for a day or two after activation. The
+authoritative balance is <https://www.microsoftazuresponsorships.com/balance> (or Cost Management +
+Billing → Credits). If it still shows $0 after 48 hours, open a free billing support request.
+
+**Cost** (pay-as-you-go list prices, Dec 2026, cheapest regions incl. Central India):
+
+| VM | vCPU / RAM | VM $/month | + Standard SSD 32 GB + static IP | Months on $100 |
+|---|---|---|---|---|
+| **Standard_B2als_v2** (recommended) | 2 / 4 GB, x64 | ~$18 | ~$24 | ~4 |
+| Standard_B2pls_v2 | 2 / 4 GB, ARM | ~$16 | ~$22 | ~4.5 |
+| Standard_B2as_v2 | 2 / 8 GB, x64 | ~$36 | ~$42 | ~2.4 |
+
+The app peaked at 3.9 GB RAM in the CPU eval; the server image drops the full documents after
+indexing (`ENTSEARCH_LOW_MEMORY=1`) and the setup script adds 4 GB swap, so 4 GB should hold. If
+`docker stats` shows memory near the limit or the app restarts, resize to B2as_v2 (VM → Size; keeps the disk).
+B-series VMs run at a 30-40% CPU baseline and burst from saved credits: fine for demo traffic, but a
+long load test will drain the credits and slow it down.
+
+**Create the VM** (portal → Virtual machines → Create):
+- Subscription: Azure for Students. Region: the closest one the student policy allows (student
+  subscriptions are limited to a few regions; a "RequestDisallowedByAzure" error means pick another).
+- Image: Ubuntu Server 24.04 LTS (x64 for B2als_v2). Size: Standard_B2als_v2.
+- Authentication: SSH public key, username `azureuser`.
+- Inbound ports: SSH (22), HTTP (80), HTTPS (443).
+- Disks: OS disk type **Standard SSD**, 32-64 GB.
+- Networking: public IP → set to Static. After creation, open the public IP resource → Configuration →
+  DNS name label, e.g. `omkar-search` gives `omkar-search.<region>.cloudapp.azure.com`, a free stable
+  hostname for `SITE_DOMAIN` (no DuckDNS needed).
+- Management: leave auto-shutdown **off** (the link must stay up).
+
+Then follow steps 3-5 below with `azureuser@<hostname>` instead of `ubuntu@<public-ip>`.
+
+When the credit runs out the subscription is disabled rather than billed; you can renew Azure for
+Students each year while eligible, or move the same setup to any other VM.
+
+## Option B: Oracle Cloud Always Free
 
 ### 1. Accounts (once)
 - Oracle Cloud: <https://signup.cloud.oracle.com>. A credit card is needed for identity verification;
@@ -47,7 +86,7 @@ Measure the hosted reranker's recall before quoting numbers:
 - API keys: Groq <https://console.groq.com/keys>, Google AI Studio <https://aistudio.google.com/apikey>,
   optionally OpenRouter <https://openrouter.ai/keys>.
 
-### 2. Create the VM
+### 2. Create the VM (Oracle)
 Compute → Instances → Create instance:
 - Image: Canonical Ubuntu 24.04 (aarch64). Shape: VM.Standard.A1.Flex, **2 OCPU, 12 GB**.
 - Add your SSH public key. Boot volume: default (up to 200 GB is free).
@@ -57,6 +96,10 @@ Then open the ports: Networking → Virtual cloud networks → your VCN → Secu
 Add ingress rules: source `0.0.0.0/0`, TCP, destination ports `80` and `443`.
 
 Point DuckDNS at the instance's public IP.
+
+## Deploy (both options)
+
+You need the free LLM API keys from Groq, Google AI Studio and optionally OpenRouter (links in Option B, step 1).
 
 ### 3. Package the index on the GPU laptop
 ```powershell
