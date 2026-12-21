@@ -34,11 +34,21 @@ tokens/min; OpenRouter `:free` 50/day; Gemini varies by model). The app copes by
 | | Local (run 27) | Hosted (configs/deploy/cloud_cpu.yaml) |
 |---|---|---|
 | Retrieval | structure/256, bge-small + BM25 hybrid | same, same document vectors (built on the GPU) |
-| Reranker | bge-reranker-base, 50 candidates, GPU (~0.8 s) | ms-marco-MiniLM-L-6, 30 candidates, CPU (~1 s on 2 cores; bge-reranker-base would take ~7 s for 20) |
+| Reranker | bge-reranker-base, 50 candidates, GPU (~0.8 s) | none (see below) |
 | Generator | qwen3.5:9b via Ollama | gpt-oss-120b / qwen3.8-27b on Groq, Gemini Flash, OpenRouter |
 
-Measure the hosted reranker's recall before quoting numbers:
-`python -m evals.harness --config configs/deploy/cloud_cpu.yaml --no-generate` (with `ENTSEARCH_DEVICE=cpu`).
+CPU reranker sweep (214 questions, retrieval only, `configs/deploy/sweep/`):
+
+| Setting | recall@10 | MRR | rerank P50 (laptop, 1 thread) |
+|---|---|---|---|
+| GPU best (run 17, bge-reranker-base) | 0.823 | 0.710 | ~0.8 s on GPU |
+| MiniLM c30, full passages | 0.781 | 0.673 | 902 ms (~4 s on the B2als_v2) |
+| MiniLM c30, 96 words | 0.793 | 0.657 | 299 ms |
+| **No reranker (deployed)** | **0.779** | **0.676** | 0 (retrieval 61 ms) |
+
+The small CPU reranker adds almost nothing over hybrid search, so the hosted config turns it off.
+Live load test (100 eval questions, search only, Azure B2als_v2): server P50/P95/P99 73/98/126 ms,
+client incl. network 191/316/498 ms.
 
 ## Option A: Azure for Students
 
