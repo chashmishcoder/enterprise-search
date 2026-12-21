@@ -152,3 +152,88 @@ def test_window_filter_drops_old_rows(tmp_path):
     log.write_text("\n".join(json.dumps(r) for r in rows) + "\n{broken", encoding="utf-8")
     assert latency_stats(log, "24h", now=now)["n"] == 2
     assert latency_stats(log, "all", now=now)["stages"]["server"]["p50"] == 300.0
+
+
+def test_compact_bm25_matches_reference_scores():
+    """The CSR BM25 index must score exactly like the textbook dict-of-postings version."""
+    import math
+    import random
+    from collections import Counter, defaultdict
+
+    from entsearch.retrieval.bm25 import BM25Retriever, tokenize
+
+    rnd = random.Random(3)
+    vocab = [f"term{i}" for i in range(40)]
+    chunks = [Chunk(f"d{i}::0", f"d{i}", rnd.choice(["slack", "jira"]), f"title {i}",
+                    " ".join(rnd.choices(vocab, k=rnd.randint(3, 30)))) for i in range(300)]
+    r = BM25Retriever(chunks)
+    post, lens = defaultdict(list), []
+    for i, c in enumerate(chunks):
+        toks = tokenize(c.render())
+        lens.append(len(toks))
+        for t, f in Counter(toks).items():
+            post[t].append((i, f))
+    avgdl, n, k1, b = sum(lens) / len(lens), len(chunks), 1.5, 0.75
+    for q in ["term1 term7", "term3 title 12", "nothing here", "term39 term0 term5 term5"]:
+        ref = defaultdict(float)
+        for t in set(tokenize(q)):
+            idf = math.log(1 + (n - len(post[t]) + 0.5) / (len(post[t]) + 0.5))
+            for i, f in post[t]:
+                ref[i] += idf * f * (k1 + 1) / (f + k1 * (1 - b + b * lens[i] / avgdl))
+        idx, s = r.scores(q)
+        assert dict(zip(idx.tolist(), s.tolist())) == pytest.approx(dict(ref))
+        hits = r.search(q, 10)
+        assert [h.score for h in hits] == sorted(ref.values(), reverse=True)[:10]
+        jira = r.search(q, 5, {"source_type": ["jira"]})
+        assert all(h.chunk.source_type == "jira" for h in jira)
+
+
+def test_reranker_max_words_truncates_passages():
+    from entsearch.retrieval.rerank import CrossEncoderReranker
+
+    seen = []
+
+    class Base:
+        def search(self, q, k, filters=None):
+            return [ScoredChunk(Chunk("d::0", "d", "slack", "T", "one two three four five"), 1.0)]
+
+    class Model:
+        def predict(self, pairs):
+            seen.extend(p[1] for p in pairs)
+            return [0.5]
+
+    r = CrossEncoderReranker.__new__(CrossEncoderReranker)
+    r.base, r.model, r.candidates, r.max_words = Base(), Model(), 5, 3
+    r.search("q", 1)
+    assert seen == ["T one two"]
+
+
+def test_fullwidth_citations_are_normalized():
+    from entsearch.generation.citations import validate_answer
+
+    a = validate_answer("Priya approves it \u3010doc1::0\u3011 and \u3010 doc2::3 \u3011.", ["doc1::0", "doc2::3"])
+    assert a.cited_chunk_ids == ["doc1::0", "doc2::3"] and "[doc1::0]" in a.text
+    b = validate_answer("Yes \u3010doc1::0\u2020L1-L3\u3011.", ["doc1::0"])
+    assert b.cited_chunk_ids == ["doc1::0"] and b.text == "Yes [doc1::0]."
+
+
+def test_requests_send_a_user_agent(monkeypatch):
+    seen = {}
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def fake_urlopen(req, timeout):
+        seen["ua"] = req.get_header("User-agent")
+        return Resp()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    gen_mod._post_json("https://example.invalid", {}, {}, 5)
+    assert seen["ua"].startswith("entsearch/")

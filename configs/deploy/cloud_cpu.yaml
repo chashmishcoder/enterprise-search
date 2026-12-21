@@ -2,13 +2,16 @@
 # Retrieval = run 17 (structure/256, bge-small + BM25 hybrid 1:1) with the same cached document vectors
 # built on the GPU, so query embeddings must come from the same sentence-transformers model.
 # Changes for CPU:
-#   - reranker: bge-reranker-base takes ~7 s for 20 candidates on 2 cores; ms-marco-MiniLM-L-6 (ONNX via
-#     fastembed) takes ~0.7 s for 20 / ~1 s for 30. Check its recall with `evals.harness --no-generate`.
+#   - reranker OFF. bge-reranker-base takes ~7 s for 20 candidates on 2 cores. MiniLM-L-6 (configs/deploy/sweep,
+#     214 questions, CPU): c30 full passages recall@10 0.781 / MRR 0.673 but ~4 s per query on the Azure
+#     B2als_v2; no reranker 0.779 / 0.676 at 61 ms retrieval; best reranked c30 max_words 96 0.793 / 0.657
+#     (+~1.2 s on the VM). The small reranker adds ~nothing over hybrid here, so it is off; set enabled: true
+#     to switch back.
 #   - generator: free OpenAI-compatible APIs instead of local Ollama, tried in order (each free tier allows
 #     only ~50-100 requests a day). Providers without an API key in the environment are skipped. If all are
 #     out of quota the app still returns search results.
 extends: ../experiments/17_hybrid_bge_256_rerank_gpu.yaml
-rerank: {enabled: true, kind: fastembed, model: Xenova/ms-marco-MiniLM-L-6-v2, candidates: 30}
+rerank: {enabled: false, kind: fastembed, model: Xenova/ms-marco-MiniLM-L-6-v2, candidates: 30, max_words: 96}
 generation:
   kind: fallback
   context_k: 10            # run 27: 10 chunks beat 5 by +5.6 pts correctness (~6.5k prompt tokens)

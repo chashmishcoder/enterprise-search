@@ -1,0 +1,3 @@
+# Hybrid without a reranker (CPU latency floor)
+extends: ../cloud_cpu.yaml
+rerank: {enabled: false}
