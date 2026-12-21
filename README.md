@@ -31,9 +31,11 @@ $env:ENTSEARCH_CONFIG = "configs/experiments/27_ctx10.yaml"   # best config (run
 ```
 
 Open http://localhost:8000. The first start embeds the corpus (cached in `indexes/` afterwards).
-Each answer shows numbered citation markers (click one to open the cited chunk with its title, source,
-author and date), a source-type filter, and the time spent in search, rerank and answer generation.
-Every query is logged to `logs/queries.jsonl`; `GET /metrics/latency` (and the Latency panel on the page)
+Each answer shows numbered citation markers (click one to open the cited chunk in a side panel with its
+title, source, author and date), cited sources and all results in tabs, a pipeline bar with the time spent
+in search, rerank and answer generation, and a copy button. The sidebar has source toggles, recent searches
+(kept in the browser), index status and a light/dark theme; press `/` to focus the search box.
+Every query is logged to `logs/queries.jsonl`; `GET /metrics/latency` (and the Performance panel on the page)
 gives P50/P95/P99 per stage. Without a GPU or Ollama, `configs/sample.yaml` (the default) runs offline on a
 12-document sample with an extractive answerer.
 
