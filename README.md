@@ -39,6 +39,12 @@ Every query is logged to `logs/queries.jsonl`; `GET /metrics/latency` (and the P
 gives P50/P95/P99 per stage. Without a GPU or Ollama, `configs/sample.yaml` (the default) runs offline on a
 12-document sample with an extractive answerer.
 
+## Public demo (free hosting)
+
+`docs/deploy.md` deploys the app to an Oracle Cloud Always Free VM (Docker + Caddy HTTPS) with free LLM
+APIs (Groq, Gemini, OpenRouter, tried in order) and tracks P50/P95/P99 latency per stage from real traffic
+(Performance panel, `/metrics/latency`, `scripts/loadtest.py`).
+
 ## Real data
 
 ```bash

@@ -11,3 +11,5 @@ results/runs/
 .pytest_cache/
 .ruff_cache/
 logs/
+deploy_bundle/
+*.tar.gz

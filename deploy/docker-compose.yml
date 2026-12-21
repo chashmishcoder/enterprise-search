@@ -1,0 +1,30 @@
+# Run from the repo root on the server:  docker compose -f deploy/docker-compose.yml up -d --build
+# Needs deploy/.env (copy deploy/.env.example) and the data bundle unpacked in the repo root
+# (data/processed/corpus.jsonl and indexes/vectors/*.npy, see scripts/package_deploy.py).
+services:
+  app:
+    build: {context: .., dockerfile: Dockerfile}
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ../data/processed:/app/data/processed:ro
+      - ../indexes:/app/indexes:ro
+      - ../logs:/app/logs            # query log with per-stage latency; survives restarts and rebuilds
+    expose: ["8000"]                 # only Caddy can reach it, so X-Forwarded-For can be trusted
+    logging: {driver: json-file, options: {max-size: "20m", max-file: "3"}}
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data             # HTTPS certificates
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
