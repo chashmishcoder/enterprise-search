@@ -1,10 +1,77 @@
 # Enterprise Search with Citations
 
-Ask "What's our parental leave policy?" and get a grounded answer that cites the Slack thread,
-Confluence page or Jira ticket it came from, or an honest "I couldn't find this" when the data
-doesn't say. Built over [EnterpriseRAG-Bench](https://github.com/onyx-dot-app/EnterpriseRAG-Bench)
-(synthetic Slack, Gmail, Jira, Confluence, Linear, GitHub and more: ~500K docs, 500 questions),
-with an eval harness that scores every design choice.
+**Live demo: https://omkar-search.indiasouthcentral.cloudapp.azure.com**
+
+Ask a question about your company's Slack threads, Confluence pages and Jira tickets, and get a short
+answer where every claim links to the document it came from, or an honest "I couldn't find this in the
+available documents" when the data doesn't say. Built over
+[EnterpriseRAG-Bench](https://github.com/onyx-dot-app/EnterpriseRAG-Bench) (synthetic company data),
+with an eval harness that scores every design choice and per-stage P50/P95/P99 latency tracking on
+real traffic.
+
+![Answer with a citation, retrieval and answer timings, and the cited Confluence page](docs/images/answer.png)
+
+## What it does
+
+- **Grounded answers with citations.** The LLM only sees the retrieved chunks and must cite them as
+  `[chunk_id]`; citations are validated in code and any id that wasn't in the context is removed.
+  Click a citation number to open the source with its author, date and channel.
+- **Says when it doesn't know.** Unanswerable questions get a refusal instead of a guess.
+- **Hybrid search.** BM25 keyword search plus `bge-small` dense vectors, fused with reciprocal rank
+  fusion, over 50,000 documents (198,616 chunks). Source filters for Slack, Confluence and Jira.
+- **Latency you can see.** Every answer shows how long search and generation took, and the
+  Performance panel shows P50/P95/P99 per pipeline stage over the last hour, day, week or month.
+- **Runs for free.** Answers come from free LLM API tiers (Groq, then Gemini, then OpenRouter) with
+  automatic fallback when one runs out of quota, an answer cache, per-visitor rate limits, and plain
+  search results if every model is busy.
+
+| Citation panel | Performance panel |
+|---|---|
+| ![Citation side panel](docs/images/citation.png) | ![P50/P95/P99 latency per stage and over time](docs/images/performance.png) |
+
+| Dark mode | Mobile |
+|---|---|
+| ![Dark mode](docs/images/answer-dark.png) | <img src="docs/images/mobile.png" alt="Mobile layout" width="260"> |
+
+The latency chart above includes the day's load tests: P95 drops from about 5 s to under 0.1 s after
+the CPU reranker was turned off and the keyword index was rebuilt as numpy arrays (see below).
+
+## Results
+
+Eval set: 214 questions (194 answerable from Slack/Confluence/Jira, 20 with no answer in the data).
+
+| | recall@10 | MRR | Notes |
+|---|---|---|---|
+| BM25 baseline | 0.766 | 0.689 | |
+| Hybrid + bge-reranker-base on GPU (best offline, run 17) | **0.823** | **0.710** | structure-aware 256-word chunks |
+| Live demo (hybrid, no reranker, 2-vCPU VM) | 0.779 | 0.676 | the small CPU reranker added ~nothing and cost ~4 s |
+
+Answers (run 27, local `qwen3.5:9b`, 10 chunks of context, judged by `phi4:14b`, which agreed 94.6%
+with a labelled answer key): correct 64.8%, faithfulness 0.99+, citation validity ~96%, refusal on
+unanswerable questions 80%, false refusals ~6%.
+
+Live latency on the Azure VM (100 eval questions, search only, server side):
+**P50 73 ms, P95 98 ms, P99 126 ms**. Answered questions add the LLM call, typically 0.7-1.5 s.
+
+## How it works
+
+```
+question ──> BM25 (numpy CSR index) ─┐
+         └─> bge-small embedding ────┴─> RRF fusion ─> top 10 chunks ─> LLM (Groq → Gemini → OpenRouter)
+                                                                          │
+              answer + [chunk_id] citations <── validate citations <──────┘
+every request ─> logs/queries.jsonl (per-stage ms, status, provider) ─> /metrics/latency ─> Performance panel
+```
+
+Deployment: Docker + Caddy (automatic HTTPS) on an Azure B2als_v2 VM (2 vCPU, 4 GB), paid from
+Azure for Students credit. Step-by-step guide, cost estimate and the reranker sweep: [docs/deploy.md](docs/deploy.md).
+Error analysis of the misses: [docs/error_analysis.md](docs/error_analysis.md).
+
+**Tech:** Python, FastAPI, numpy, sentence-transformers / fastembed (BGE), Ollama (local Qwen, phi4
+judge), Groq / Gemini APIs, Docker, Caddy, vanilla JS UI.
+
+**Privacy:** API keys live only in an untracked `deploy/.env` on the server; the query log stores
+timings, not question text (unless `ENTSEARCH_LOG_QUERIES=1`).
 
 ## Quick start
 
@@ -41,8 +108,8 @@ gives P50/P95/P99 per stage. Without a GPU or Ollama, `configs/sample.yaml` (the
 
 ## Public demo (free hosting)
 
-`docs/deploy.md` deploys the app to an Oracle Cloud Always Free VM (Docker + Caddy HTTPS) with free LLM
-APIs (Groq, Gemini, OpenRouter, tried in order) and tracks P50/P95/P99 latency per stage from real traffic
+`docs/deploy.md` deploys the app to a small Linux VM (Azure for Students or Oracle Cloud Always Free;
+Docker + Caddy HTTPS) with free LLM APIs (Groq, Gemini, OpenRouter, tried in order) and tracks P50/P95/P99 latency per stage from real traffic
 (Performance panel, `/metrics/latency`, `scripts/loadtest.py`).
 
 ## Real data
