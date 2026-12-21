@@ -17,7 +17,7 @@ browser ──https──> Caddy (Let's Encrypt cert) ──> FastAPI app (Docke
 | Option | Free? | Always on | Notes |
 |---|---|---|---|
 | **Oracle Cloud Always Free, Ampere A1** | yes (card for verification) | yes | 2 ARM cores, 12 GB RAM since June 2026 (was 4/24). Enough: the index needs ~5-6 GB. |
-| **Azure for Students** ($100 credit / 12 months, no card) | yes, ~4 months | yes | Standard_B2als_v2 (2 vCPU, 4 GB) ≈ $24/month with disk and IP. Subscription just stops when credit runs out (no bill). |
+| **Azure for Students** ($100 credit / 12 months, no card) | yes, ~4.5 months | yes | Standard_B2als_v2 (2 vCPU, 4 GB) ≈ $22/month with a static IP (the 64 GB P6 disk is free for 12 months). Subscription just stops when credit runs out (no bill). |
 | Hugging Face Spaces | no | mostly | Docker/Gradio Spaces need PRO ($9/mo) since mid-2026; only static Spaces are free. |
 | Laptop + Cloudflare Tunnel | yes | no | Full GPU quality, but the link dies when the laptop sleeps. |
 | Render / Railway / Koyeb free | yes | sleeps | 512 MB RAM: too small for 138K+ chunks. |
@@ -46,13 +46,17 @@ Measure the hosted reranker's recall before quoting numbers:
 authoritative balance is <https://www.microsoftazuresponsorships.com/balance> (or Cost Management +
 Billing → Credits). If it still shows $0 after 48 hours, open a free billing support request.
 
-**Cost** (pay-as-you-go list prices, Dec 2026, cheapest regions incl. Central India):
+**Cost** (pay-as-you-go list prices, Dec 2026, cheapest regions incl. Central India). The free services
+for 12 months cover two 64 GB P6 Premium SSDs and 15 GB/month outbound traffic, so the OS disk costs
+nothing; the free 750 h/month VMs (B2ats_v2 / B2pts_v2) have only 1 GB RAM, too small for the index.
 
-| VM | vCPU / RAM | VM $/month | + Standard SSD 32 GB + static IP | Months on $100 |
+| VM | vCPU / RAM | VM $/month | + static IP (~$3.65) | Months on $100 |
 |---|---|---|---|---|
-| **Standard_B2als_v2** (recommended) | 2 / 4 GB, x64 | ~$18 | ~$24 | ~4 |
-| Standard_B2pls_v2 | 2 / 4 GB, ARM | ~$16 | ~$22 | ~4.5 |
-| Standard_B2as_v2 | 2 / 8 GB, x64 | ~$36 | ~$42 | ~2.4 |
+| **Standard_B2als_v2** (recommended) | 2 / 4 GB, x64 | ~$18 | ~$22 | ~4.5 |
+| Standard_B2pls_v2 | 2 / 4 GB, ARM | ~$16 | ~$20 | ~5 |
+| Standard_B2as_v2 | 2 / 8 GB, x64 | ~$36 | ~$40 | ~2.5 |
+
+Check actual spend after a few days in Cost Management → Cost analysis.
 
 The app peaked at 3.9 GB RAM in the CPU eval; the server image drops the full documents after
 indexing (`ENTSEARCH_LOW_MEMORY=1`) and the setup script adds 4 GB swap, so 4 GB should hold. If
@@ -66,7 +70,7 @@ long load test will drain the credits and slow it down.
 - Image: Ubuntu Server 24.04 LTS (x64 for B2als_v2). Size: Standard_B2als_v2.
 - Authentication: SSH public key, username `azureuser`.
 - Inbound ports: SSH (22), HTTP (80), HTTPS (443).
-- Disks: OS disk type **Standard SSD**, 32-64 GB.
+- Disks: OS disk type **Premium SSD**, size **64 GiB (P6)**. That exact size is the free one; the default 30 GiB is a P4, which is billed. (Disks → OS disk size → 64 GiB.)
 - Networking: public IP → set to Static. After creation, open the public IP resource → Configuration →
   DNS name label, e.g. `omkar-search` gives `omkar-search.<region>.cloudapp.azure.com`, a free stable
   hostname for `SITE_DOMAIN` (no DuckDNS needed).
