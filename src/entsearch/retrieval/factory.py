@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import time
 from pathlib import Path
@@ -36,6 +37,9 @@ def embed_chunks(chunks: list[Chunk], emb, cfg: dict, stats: dict) -> np.ndarray
     vc = cfg.get("vector_cache", {})
     use = vc.get("enabled", True) and cfg.get("embeddings", {}).get("kind", "hash") != "hash"
     path = _cache_path(chunks, cfg, emb.name) if use else None
+    if path is not None and not path.exists() and os.environ.get("ENTSEARCH_REQUIRE_VECTOR_CACHE") == "1":
+        # Hosted CPU box: embedding ~200K chunks there would take hours. Copy the vectors built on the GPU.
+        raise FileNotFoundError(f"vector cache missing: {path} (run scripts/package_deploy.py on the machine that built it)")
     t = time.perf_counter()
     if path is not None and path.exists():
         vecs = np.load(path)

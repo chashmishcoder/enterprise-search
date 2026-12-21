@@ -1,0 +1,27 @@
+# Hosted demo on a free CPU VM (Oracle Cloud Always Free: 2 ARM cores, 12 GB RAM, no GPU).
+# Retrieval = run 17 (structure/256, bge-small + BM25 hybrid 1:1) with the same cached document vectors
+# built on the GPU, so query embeddings must come from the same sentence-transformers model.
+# Changes for CPU:
+#   - reranker: bge-reranker-base takes ~7 s for 20 candidates on 2 cores; ms-marco-MiniLM-L-6 (ONNX via
+#     fastembed) takes ~0.7 s for 20 / ~1 s for 30. Check its recall with `evals.harness --no-generate`.
+#   - generator: free OpenAI-compatible APIs instead of local Ollama, tried in order (each free tier allows
+#     only ~50-100 requests a day). Providers without an API key in the environment are skipped. If all are
+#     out of quota the app still returns search results.
+extends: ../experiments/17_hybrid_bge_256_rerank_gpu.yaml
+rerank: {enabled: true, kind: fastembed, model: Xenova/ms-marco-MiniLM-L-6-v2, candidates: 30}
+generation:
+  kind: fallback
+  context_k: 10            # run 27: 10 chunks beat 5 by +5.6 pts correctness (~6.5k prompt tokens)
+  cooldown_s: 60
+  providers:
+    # Groq: free quotas are per model (Dec 2026: 10 req/min, 100 req/day, 8k tokens/min each),
+    # so two models double the daily budget.
+    - {kind: openai, name: groq, base_url: https://api.groq.com/openai/v1, api_key_env: GROQ_API_KEY,
+       model: openai/gpt-oss-120b, model_env: GROQ_MODEL, extra: {reasoning_effort: low}}
+    - {kind: openai, name: groq, base_url: https://api.groq.com/openai/v1, api_key_env: GROQ_API_KEY,
+       model: qwen/qwen3.8-27b, model_env: GROQ_MODEL_2}
+    - {kind: openai, name: gemini, base_url: https://generativelanguage.googleapis.com/v1beta/openai,
+       api_key_env: GEMINI_API_KEY, model: gemini-3.8-flash, model_env: GEMINI_MODEL, extra: {reasoning_effort: low}}
+    - {kind: openai, name: openrouter, base_url: https://openrouter.ai/api/v1, api_key_env: OPENROUTER_API_KEY,
+       model: openai/gpt-oss-20b:free, model_env: OPENROUTER_MODEL}
+  prices: {input_per_mtok: 0, output_per_mtok: 0}

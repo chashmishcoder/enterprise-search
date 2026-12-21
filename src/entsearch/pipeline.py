@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass, field
 
 from entsearch.chunking import chunk_corpus
-from entsearch.generation import build_generator
+from entsearch.generation import GeneratorUnavailable, build_generator
 from entsearch.ingest import load_corpus
 from entsearch.retrieval import build_retriever
 from entsearch.schema import Answer, ScoredChunk
@@ -56,7 +56,10 @@ class Pipeline:
         res = Result(answer=None, retrieved=hits, timings_ms={"retrieval": t_ret, **sub})
         if generate and self.generator:
             t = time.perf_counter()
-            res.answer, res.usage = self.generator.answer(query, hits[: self.context_k])
+            try:
+                res.answer, res.usage = self.generator.answer(query, hits[: self.context_k])
+            except GeneratorUnavailable as e:  # hosted demo: free LLM quotas used up -> search results only
+                res.usage = {"error": str(e)}
             res.timings_ms["generation"] = (time.perf_counter() - t) * 1000
         res.timings_ms["total"] = t_ret + res.timings_ms.get("generation", 0.0)
         return res
