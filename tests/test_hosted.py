@@ -213,6 +213,8 @@ def test_fullwidth_citations_are_normalized():
 
     a = validate_answer("Priya approves it \u3010doc1::0\u3011 and \u3010 doc2::3 \u3011.", ["doc1::0", "doc2::3"])
     assert a.cited_chunk_ids == ["doc1::0", "doc2::3"] and "[doc1::0]" in a.text
+    b = validate_answer("Yes \u3010doc1::0\u2020L1-L3\u3011.", ["doc1::0"])
+    assert b.cited_chunk_ids == ["doc1::0"] and b.text == "Yes [doc1::0]."
 
 
 def test_requests_send_a_user_agent(monkeypatch):
