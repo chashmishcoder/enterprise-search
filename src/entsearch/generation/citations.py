@@ -23,7 +23,16 @@ def is_refusal(text: str) -> bool:
     return t.startswith(REFUSAL.lower()[:30]) or t.startswith("i don't know") or t.startswith("i do not know")
 
 
+_FULLWIDTH = re.compile(r"\u3010\s*([A-Za-z0-9_\-.:]+::\d+)\s*\u3011")
+
+
+def normalize_citations(text: str) -> str:
+    """Some models (gpt-oss) cite as 【chunk_id】 (fullwidth lenticular brackets); rewrite to [chunk_id]."""
+    return _FULLWIDTH.sub(r"[\1]", text)
+
+
 def validate_answer(text: str, context_chunk_ids: list[str]) -> Answer:
+    text = normalize_citations(text)
     cited = parse_citations(text)
     allowed = set(context_chunk_ids)
     invalid = [c for c in cited if c not in allowed]

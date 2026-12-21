@@ -206,3 +206,32 @@ def test_reranker_max_words_truncates_passages():
     r.base, r.model, r.candidates, r.max_words = Base(), Model(), 5, 3
     r.search("q", 1)
     assert seen == ["T one two"]
+
+
+def test_fullwidth_citations_are_normalized():
+    from entsearch.generation.citations import validate_answer
+
+    a = validate_answer("Priya approves it \u3010doc1::0\u3011 and \u3010 doc2::3 \u3011.", ["doc1::0", "doc2::3"])
+    assert a.cited_chunk_ids == ["doc1::0", "doc2::3"] and "[doc1::0]" in a.text
+
+
+def test_requests_send_a_user_agent(monkeypatch):
+    seen = {}
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def fake_urlopen(req, timeout):
+        seen["ua"] = req.get_header("User-agent")
+        return Resp()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    gen_mod._post_json("https://example.invalid", {}, {}, 5)
+    assert seen["ua"].startswith("entsearch/")

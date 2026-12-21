@@ -118,7 +118,10 @@ def _post_json(url: str, payload: dict, headers: dict, timeout: float) -> dict:
     import urllib.request
 
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-                                 headers={"Content-Type": "application/json", **headers})
+                                 headers={"Content-Type": "application/json",
+                                          # Groq's edge returns 403 (Cloudflare 1010) for urllib's default UA
+                                          "User-Agent": "entsearch/0.1",
+                                          **headers})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read())
 
