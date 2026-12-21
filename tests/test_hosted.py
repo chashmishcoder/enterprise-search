@@ -186,3 +186,23 @@ def test_compact_bm25_matches_reference_scores():
         assert [h.score for h in hits] == sorted(ref.values(), reverse=True)[:10]
         jira = r.search(q, 5, {"source_type": ["jira"]})
         assert all(h.chunk.source_type == "jira" for h in jira)
+
+
+def test_reranker_max_words_truncates_passages():
+    from entsearch.retrieval.rerank import CrossEncoderReranker
+
+    seen = []
+
+    class Base:
+        def search(self, q, k, filters=None):
+            return [ScoredChunk(Chunk("d::0", "d", "slack", "T", "one two three four five"), 1.0)]
+
+    class Model:
+        def predict(self, pairs):
+            seen.extend(p[1] for p in pairs)
+            return [0.5]
+
+    r = CrossEncoderReranker.__new__(CrossEncoderReranker)
+    r.base, r.model, r.candidates, r.max_words = Base(), Model(), 5, 3
+    r.search("q", 1)
+    assert seen == ["T one two"]

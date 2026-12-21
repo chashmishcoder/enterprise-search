@@ -93,5 +93,5 @@ def build_retriever(chunks: list[Chunk], cfg: dict) -> tuple[object, dict]:
         from entsearch.retrieval.rerank import CrossEncoderReranker, FastEmbedReranker
 
         cls = FastEmbedReranker if rr.get("kind", "fastembed") == "fastembed" else CrossEncoderReranker
-        r = cls(r, rr.get("model", "BAAI/bge-reranker-base"), rr.get("candidates", 50))
+        r = cls(r, rr.get("model", "BAAI/bge-reranker-base"), rr.get("candidates", 50), rr.get("max_words"))
     return r, stats

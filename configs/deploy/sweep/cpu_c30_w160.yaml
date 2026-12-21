@@ -1,0 +1,3 @@
+# Reranker cost/quality sweep for the CPU host: candidates x passage length (max_words). See docs/deploy.md.
+extends: ../cloud_cpu.yaml
+rerank: {candidates: 30, max_words: 160}
